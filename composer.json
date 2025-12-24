@@ -3,6 +3,7 @@
     "description": "A Laravel package for semantic search using vector embeddings",
     "type": "library",
     "license": "MIT",
+    "version": "1.0.0",
     "authors": [
         {
             "name": "Nathan Langer",
