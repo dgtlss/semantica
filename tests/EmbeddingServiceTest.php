@@ -1,7 +1,7 @@
 <?php
 
-use Dgtlss\LaravelSemantica\Services\EmbeddingService;
-use Dgtlss\LaravelSemantica\Models\Embedding;
+use Dgtlss\Semantica\Services\EmbeddingService;
+use Dgtlss\Semantica\Models\Embedding;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 

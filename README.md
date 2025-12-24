@@ -1,4 +1,4 @@
-# Laravel Semantica
+# Semantica
 
 A Laravel package that enables semantic search using vector embeddings for better relevance in content-heavy applications like blogs, e-commerce, or knowledge bases. Supports multiple AI providers including OpenAI, Google Gemini, and local Ollama models, with comprehensive security features and static analysis.
 
@@ -25,8 +25,8 @@ composer require dgtlss/semantica
 Publish the configuration and migration:
 
 ```bash
-php artisan vendor:publish --provider="Dgtlss\LaravelSemantica\Providers\LaravelSemanticaServiceProvider" --tag="semantica-config"
-php artisan vendor:publish --provider="Dgtlss\LaravelSemantica\Providers\LaravelSemanticaServiceProvider" --tag="semantica-migrations"
+php artisan vendor:publish --provider="Dgtlss\Semantica\Providers\SemanticaServiceProvider" --tag="semantica-config"
+php artisan vendor:publish --provider="Dgtlss\Semantica\Providers\SemanticaServiceProvider" --tag="semantica-migrations"
 ```
 
 Run the migration:
@@ -103,7 +103,7 @@ $post = Post::create([
 Use the service directly:
 
 ```php
-use Dgtlss\LaravelSemantica\Services\EmbeddingService;
+use Dgtlss\Semantica\Services\EmbeddingService;
 
 $embeddingService = app(EmbeddingService::class);
 $embeddingService->embed($post);
@@ -114,7 +114,7 @@ $embeddingService->embed($post);
 Use the facade for searching:
 
 ```php
-use Dgtlss\LaravelSemantica\Facades\Semantica;
+use Dgtlss\Semantica\Facades\Semantica;
 
 $results = Semantica::search('PHP framework tutorials', App\Models\Post::class, 10, 0.8);
 
@@ -142,7 +142,7 @@ php artisan semantica:reindex --all
 To enable automatic embeddings for a model, use the `HasEmbeddings` trait:
 
 ```php
-use Dgtlss\LaravelSemantica\Traits\HasEmbeddings;
+use Dgtlss\Semantica\Traits\HasEmbeddings;
 
 class Post extends Model
 {
@@ -214,7 +214,7 @@ class Post extends Model
 ### Facade Methods
 
 ```php
-use Dgtlss\LaravelSemantica\Facades\Semantica;
+use Dgtlss\Semantica\Facades\Semantica;
 
 // Search for similar content
 $results = Semantica::search('query text', App\Models\Post::class, 10, 0.8);
@@ -229,8 +229,8 @@ Semantica::embed($model);
 ### Service Methods
 
 ```php
-use Dgtlss\LaravelSemantica\Services\EmbeddingService;
-use Dgtlss\LaravelSemantica\Services\SearchService;
+use Dgtlss\Semantica\Services\EmbeddingService;
+use Dgtlss\Semantica\Services\SearchService;
 
 $embeddingService = app(EmbeddingService::class);
 $searchService = app(SearchService::class);
@@ -253,9 +253,9 @@ To add support for additional embedding providers, implement the `EmbeddingProvi
 ```php
 <?php
 
-namespace Dgtlss\LaravelSemantica\Services\Providers;
+namespace Dgtlss\Semantica\Services\Providers;
 
-use Dgtlss\LaravelSemantica\Services\Providers\EmbeddingProviderInterface;
+use Dgtlss\Semantica\Services\Providers\EmbeddingProviderInterface;
 
 class CustomProvider implements EmbeddingProviderInterface
 {
@@ -323,7 +323,7 @@ php artisan semantica:reindex --all
 Check embeddings table:
 ```bash
 php artisan tinker
->>> Dgtlss\LaravelSemantica\Models\Embedding::count()
+>>> Dgtlss\Semantica\Models\Embedding::count()
 ```
 
 ## Requirements

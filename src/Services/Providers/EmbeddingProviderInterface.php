@@ -1,6 +1,6 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Services\Providers;
+namespace Dgtlss\Semantica\Services\Providers;
 
 interface EmbeddingProviderInterface
 {

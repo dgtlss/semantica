@@ -1,9 +1,9 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Services;
+namespace Dgtlss\Semantica\Services;
 
-use Dgtlss\LaravelSemantica\Models\Embedding;
-use Dgtlss\LaravelSemantica\Services\Providers\EmbeddingProviderInterface;
+use Dgtlss\Semantica\Models\Embedding;
+use Dgtlss\Semantica\Services\Providers\EmbeddingProviderInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;

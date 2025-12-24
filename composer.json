@@ -28,21 +28,21 @@
     },
     "autoload": {
         "psr-4": {
-            "Dgtlss\\LaravelSemantica\\": "src/"
+            "Dgtlss\\Semantica\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "Dgtlss\\LaravelSemantica\\Tests\\": "tests/"
+            "Dgtlss\\Semantica\\Tests\\": "tests/"
         }
     },
     "extra": {
         "laravel": {
             "providers": [
-                "Dgtlss\\LaravelSemantica\\Providers\\LaravelSemanticaServiceProvider"
+                "Dgtlss\\Semantica\\Providers\\SemanticaServiceProvider"
             ],
             "aliases": {
-                "Semantica": "Dgtlss\\LaravelSemantica\\Facades\\Semantica"
+                "Semantica": "Dgtlss\\Semantica\\Facades\\Semantica"
             }
         }
     },

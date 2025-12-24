@@ -1,9 +1,9 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Facades;
+namespace Dgtlss\Semantica\Facades;
 
 use Illuminate\Support\Facades\Facade;
-use Dgtlss\LaravelSemantica\Services\SearchService;
+use Dgtlss\Semantica\Services\SearchService;
 
 /**
  * @method static array<array<string, mixed>> search(string $query, string $model = null, int $limit = 10, float $threshold = null)

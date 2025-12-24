@@ -1,7 +1,7 @@
 <?php
 
-use Dgtlss\LaravelSemantica\Services\SearchService;
-use Dgtlss\LaravelSemantica\Models\Embedding;
+use Dgtlss\Semantica\Services\SearchService;
+use Dgtlss\Semantica\Models\Embedding;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 

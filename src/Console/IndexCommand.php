@@ -1,8 +1,8 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Console;
+namespace Dgtlss\Semantica\Console;
 
-use Dgtlss\LaravelSemantica\Services\EmbeddingService;
+use Dgtlss\Semantica\Services\EmbeddingService;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Model;
 

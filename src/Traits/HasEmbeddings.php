@@ -1,9 +1,9 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Traits;
+namespace Dgtlss\Semantica\Traits;
 
-use Dgtlss\LaravelSemantica\Models\Embedding;
-use Dgtlss\LaravelSemantica\Services\EmbeddingService;
+use Dgtlss\Semantica\Models\Embedding;
+use Dgtlss\Semantica\Services\EmbeddingService;
 
 // @phpstan-ignore trait.unused
 trait HasEmbeddings

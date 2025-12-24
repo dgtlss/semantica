@@ -1,23 +1,23 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Providers;
+namespace Dgtlss\Semantica\Providers;
 
-use Dgtlss\LaravelSemantica\Services\EmbeddingService;
-use Dgtlss\LaravelSemantica\Services\SearchService;
-use Dgtlss\LaravelSemantica\Services\Providers\EmbeddingProviderInterface;
-use Dgtlss\LaravelSemantica\Services\Providers\OpenAIEmbeddingProvider;
-use Dgtlss\LaravelSemantica\Services\Providers\AnthropicEmbeddingProvider;
-use Dgtlss\LaravelSemantica\Services\Providers\GeminiEmbeddingProvider;
-use Dgtlss\LaravelSemantica\Services\Providers\OllamaEmbeddingProvider;
+use Dgtlss\Semantica\Services\EmbeddingService;
+use Dgtlss\Semantica\Services\SearchService;
+use Dgtlss\Semantica\Services\Providers\EmbeddingProviderInterface;
+use Dgtlss\Semantica\Services\Providers\OpenAIEmbeddingProvider;
+use Dgtlss\Semantica\Services\Providers\AnthropicEmbeddingProvider;
+use Dgtlss\Semantica\Services\Providers\GeminiEmbeddingProvider;
+use Dgtlss\Semantica\Services\Providers\OllamaEmbeddingProvider;
 use Illuminate\Support\ServiceProvider;
 
-class LaravelSemanticaServiceProvider extends ServiceProvider
+class SemanticaServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../../config/semantica.php', 'semantica');
 
-        $this->app->singleton(EmbeddingProviderInterface::class, function ($app): \Dgtlss\LaravelSemantica\Services\Providers\OpenAIEmbeddingProvider|\Dgtlss\LaravelSemantica\Services\Providers\AnthropicEmbeddingProvider|\Dgtlss\LaravelSemantica\Services\Providers\GeminiEmbeddingProvider|\Dgtlss\LaravelSemantica\Services\Providers\OllamaEmbeddingProvider {
+        $this->app->singleton(EmbeddingProviderInterface::class, function ($app): \Dgtlss\Semantica\Services\Providers\OpenAIEmbeddingProvider|\Dgtlss\Semantica\Services\Providers\AnthropicEmbeddingProvider|\Dgtlss\Semantica\Services\Providers\GeminiEmbeddingProvider|\Dgtlss\Semantica\Services\Providers\OllamaEmbeddingProvider {
             $config = config('semantica');
             $provider = $config['provider'];
 
@@ -30,11 +30,11 @@ class LaravelSemanticaServiceProvider extends ServiceProvider
             };
         });
 
-        $this->app->singleton(EmbeddingService::class, function ($app): \Dgtlss\LaravelSemantica\Services\EmbeddingService {
+        $this->app->singleton(EmbeddingService::class, function ($app): \Dgtlss\Semantica\Services\EmbeddingService {
             return new EmbeddingService($app->make(EmbeddingProviderInterface::class), (array) config('semantica'));
         });
 
-        $this->app->singleton(SearchService::class, function ($app): \Dgtlss\LaravelSemantica\Services\SearchService {
+        $this->app->singleton(SearchService::class, function ($app): \Dgtlss\Semantica\Services\SearchService {
             return new SearchService($app->make(EmbeddingService::class), (array) config('semantica'));
         });
     }
@@ -51,8 +51,8 @@ class LaravelSemanticaServiceProvider extends ServiceProvider
             ], 'semantica-migrations');
 
             $this->commands([
-                \Dgtlss\LaravelSemantica\Console\IndexCommand::class,
-                \Dgtlss\LaravelSemantica\Console\ReindexCommand::class,
+                \Dgtlss\Semantica\Console\IndexCommand::class,
+                \Dgtlss\Semantica\Console\ReindexCommand::class,
             ]);
         }
 

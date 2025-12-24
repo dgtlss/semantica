@@ -1,6 +1,6 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Services\Providers;
+namespace Dgtlss\Semantica\Services\Providers;
 
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;

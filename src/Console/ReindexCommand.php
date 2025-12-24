@@ -1,9 +1,9 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Console;
+namespace Dgtlss\Semantica\Console;
 
-use Dgtlss\LaravelSemantica\Models\Embedding;
-use Dgtlss\LaravelSemantica\Services\EmbeddingService;
+use Dgtlss\Semantica\Models\Embedding;
+use Dgtlss\Semantica\Services\EmbeddingService;
 use Illuminate\Console\Command;
 
 class ReindexCommand extends Command

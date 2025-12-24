@@ -1,8 +1,8 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Tests;
+namespace Dgtlss\Semantica\Tests;
 
-use Dgtlss\LaravelSemantica\Providers\LaravelSemanticaServiceProvider;
+use Dgtlss\Semantica\Providers\SemanticaServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 
 abstract class TestCase extends Orchestra
@@ -17,7 +17,7 @@ abstract class TestCase extends Orchestra
     protected function getPackageProviders($app)
     {
         return [
-            LaravelSemanticaServiceProvider::class,
+            SemanticaServiceProvider::class,
         ];
     }
 

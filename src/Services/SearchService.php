@@ -1,15 +1,15 @@
 <?php
 
-namespace Dgtlss\LaravelSemantica\Services;
+namespace Dgtlss\Semantica\Services;
 
-use Dgtlss\LaravelSemantica\Models\Embedding;
+use Dgtlss\Semantica\Models\Embedding;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
 
 class SearchService
 {
-    protected \Dgtlss\LaravelSemantica\Services\EmbeddingService $embeddingService;
+    protected \Dgtlss\Semantica\Services\EmbeddingService $embeddingService;
     /** @var array<string, mixed> $config */
     protected array $config;
 
