@@ -12,6 +12,7 @@ abstract class TestCase extends Orchestra
         parent::setUp();
 
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        $this->loadMigrationsFrom(__DIR__."/migrations");
     }
 
     protected function getPackageProviders($app)

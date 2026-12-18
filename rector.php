@@ -16,7 +16,6 @@ return static function (RectorConfig $config): void {
         SetList::CODE_QUALITY,
         SetList::TYPE_DECLARATION,
         SetList::PRIVATIZATION,
-        SetList::NAMING,
         SetList::EARLY_RETURN,
         SetList::INSTANCEOF,
     ]);
