@@ -127,114 +127,130 @@ final class IndexManager
             throw new RuntimeException('Another rebuild is running.');
         }
         try {
-            $target = $this->locked($type, function () use ($type, $action) {
-                $state = self::state($type);
-                $row = $state->first();
-                $pending = Generation::from($row->building ?? null);
-                if ($action === 'abort' || $action === 'cleanup') {
-                    $field = $action === 'abort' ? 'building' : 'previous';
-                    $old = Generation::from($row->$field ?? null);
-                    if ($old) {
-                        DB::transaction(function () use ($state, $old, $field) {
-                            Embedding::where('generation', $old->id)->delete();
-                            DB::table('semantica_changes')->where('generation', $old->id)->delete();
-                            if ($old->driver === 'hnsw') {
-                                DB::statement('DROP INDEX IF EXISTS '.$old->indexName());
-                            }
-                            $state->update([$field => null] + ($field === 'building' ? ['checkpoint' => null] : []));
-                        });
-                    }
-
-                    return null;
-                }
-                if ($action === 'rollback') {
-                    if ($pending || empty($row->previous)) {
-                        throw new RuntimeException('Need a previous generation and no pending rebuild.');
-                    }
-                    $state->update(['active' => $row->previous, 'previous' => $row->active]);
-
-                    return null;
-                }
-                if ($action === 'resume') {
-                    if (! $pending) {
-                        throw new RuntimeException('No pending rebuild.');
-                    }
-                    $pending->check();
-
-                    return $pending;
-                }
-                if ($pending) {
-                    throw new RuntimeException('Pending rebuild. Use --resume or --abort.');
-                }
-                if (! empty($row->previous)) {
-                    throw new RuntimeException('Review and --cleanup the previous generation before rebuilding.');
-                }
-                $target = Generation::create($this->service);
-                $state->updateOrInsert(['type' => $type], ['building' => $target->encode(), 'checkpoint' => null]);
-
-                return $target;
-            });
+            $target = $this->locked($type, fn () => $this->transition($type, $action));
             if (! $target) {
                 return 0;
             }
-            $state = self::state($type);
-            $last = (clone $state)->value('checkpoint');
-            $source = $model->newQuery();
-            if ($last !== null) {
-                $source->where($model->getKeyName(), '>', $last);
-            }
-            $provider = $this->service->forProfile($target->profile);
-            foreach ($source->lazyById($chunk)->chunk($chunk) as $records) {
-                $rows = [];
-                foreach ($records as $record) {
-                    $text = EmbeddingService::text($record);
-                    if ($text === '') {
-                        continue;
-                    }
-                    $rows[] = [
-                        'generation' => $target->id,
-                        'embeddable_type' => $type,
-                        'embeddable_id' => (string) $record->getKey(),
-                        'fingerprint' => hash('sha256', $text),
-                        'embedding' => json_encode($provider->generateEmbedding($text), JSON_THROW_ON_ERROR),
-                    ];
-                }
-                // Commit rows and their cursor together. Provider calls stay outside the transaction.
-                DB::transaction(function () use ($rows, $state, $records) {
-                    foreach (array_chunk($rows, 100) as $batch) {
-                        Embedding::insert(array_map(fn ($row) => $row + ['created_at' => now(), 'updated_at' => now()], $batch));
-                    }
-                    $state->update(['checkpoint' => ($records->last() ?? throw new RuntimeException('Empty batch'))->getKey()]);
-                });
-            }
+            $this->backfill($model, $target, $chunk);
             $target->prepare();
             $target->verify();
-            // Drain edits without holding the writer lock during provider requests.
-            while (true) {
-                $change = $this->locked($type, function () use ($state, $target) {
-                    $changes = DB::table('semantica_changes')->where('generation', $target->id);
-                    $change = $changes->first();
-                    if ($change === null) {
-                        $current = $state->firstOrFail();
-                        if (Generation::from($current->building)?->id !== $target->id) {
-                            throw new RuntimeException('Rebuild ownership changed.');
-                        }
-                        $state->update(['previous' => $current->active, 'active' => $target->encode(), 'building' => null, 'checkpoint' => null]);
-                    }
-
-                    return $change;
-                });
-                if ($change === null) {
-                    break;
-                }
-                $this->write($target, $type, $change->key, $model->newQuery()->whereKey($change->key)->first());
-                // Only acknowledge the revision just replayed. A new edit or crash leaves work pending.
-                DB::table('semantica_changes')->where('generation', $target->id)->where('key', $change->key)->where('revision', $change->revision)->delete();
-            }
+            $this->activate($model, $target);
 
             return Embedding::where('generation', $target->id)->count();
         } finally {
             $lock->release();
+        }
+    }
+
+    private function transition(string $type, string $action): ?Generation
+    {
+        $state = self::state($type);
+        $row = $state->first();
+        $pending = Generation::from($row->building ?? null);
+        if ($action === 'abort' || $action === 'cleanup') {
+            $field = $action === 'abort' ? 'building' : 'previous';
+            $old = Generation::from($row->$field ?? null);
+            if ($old) {
+                DB::transaction(function () use ($state, $old, $field) {
+                    Embedding::where('generation', $old->id)->delete();
+                    DB::table('semantica_changes')->where('generation', $old->id)->delete();
+                    if ($old->driver === 'hnsw') {
+                        DB::statement('DROP INDEX IF EXISTS '.$old->indexName());
+                    }
+                    $state->update([$field => null] + ($field === 'building' ? ['checkpoint' => null] : []));
+                });
+            }
+
+            return null;
+        }
+        if ($action === 'rollback') {
+            if ($pending || empty($row->previous)) {
+                throw new RuntimeException('Need a previous generation and no pending rebuild.');
+            }
+            $state->update(['active' => $row->previous, 'previous' => $row->active]);
+
+            return null;
+        }
+        if ($action === 'resume') {
+            if (! $pending) {
+                throw new RuntimeException('No pending rebuild.');
+            }
+            $pending->check();
+
+            return $pending;
+        }
+        if ($pending) {
+            throw new RuntimeException('Pending rebuild. Use --resume or --abort.');
+        }
+        if (! empty($row->previous)) {
+            throw new RuntimeException('Review and --cleanup the previous generation before rebuilding.');
+        }
+        $target = Generation::create($this->service);
+        $state->updateOrInsert(['type' => $type], ['building' => $target->encode(), 'checkpoint' => null]);
+
+        return $target;
+    }
+
+    private function backfill(Model $model, Generation $target, int $chunk): void
+    {
+        $type = $model->getMorphClass();
+        $state = self::state($type);
+        $last = (clone $state)->value('checkpoint');
+        $source = $model->newQuery();
+        if ($last !== null) {
+            $source->where($model->getKeyName(), '>', $last);
+        }
+        $provider = $this->service->forProfile($target->profile);
+        foreach ($source->lazyById($chunk)->chunk($chunk) as $records) {
+            $rows = [];
+            foreach ($records as $record) {
+                $text = EmbeddingService::text($record);
+                if ($text === '') {
+                    continue;
+                }
+                $rows[] = [
+                    'generation' => $target->id,
+                    'embeddable_type' => $type,
+                    'embeddable_id' => (string) $record->getKey(),
+                    'fingerprint' => hash('sha256', $text),
+                    'embedding' => json_encode($provider->generateEmbedding($text), JSON_THROW_ON_ERROR),
+                ];
+            }
+            // Commit rows and their cursor together. Provider calls stay outside the transaction.
+            DB::transaction(function () use ($rows, $state, $records) {
+                foreach (array_chunk($rows, 100) as $batch) {
+                    Embedding::insert(array_map(fn ($row) => $row + ['created_at' => now(), 'updated_at' => now()], $batch));
+                }
+                $state->update(['checkpoint' => ($records->last() ?? throw new RuntimeException('Empty batch'))->getKey()]);
+            });
+        }
+    }
+
+    private function activate(Model $model, Generation $target): void
+    {
+        $type = $model->getMorphClass();
+        $state = self::state($type);
+        // Drain edits without holding the writer lock during provider requests.
+        while (true) {
+            $change = $this->locked($type, function () use ($state, $target) {
+                $changes = DB::table('semantica_changes')->where('generation', $target->id);
+                $change = $changes->first();
+                if ($change === null) {
+                    $current = $state->firstOrFail();
+                    if (Generation::from($current->building)?->id !== $target->id) {
+                        throw new RuntimeException('Rebuild ownership changed.');
+                    }
+                    $state->update(['previous' => $current->active, 'active' => $target->encode(), 'building' => null, 'checkpoint' => null]);
+                }
+
+                return $change;
+            });
+            if ($change === null) {
+                break;
+            }
+            $this->write($target, $type, $change->key, $model->newQuery()->whereKey($change->key)->first());
+            // Only acknowledge the revision just replayed. A new edit or crash leaves work pending.
+            DB::table('semantica_changes')->where('generation', $target->id)->where('key', $change->key)->where('revision', $change->revision)->delete();
         }
     }
 }

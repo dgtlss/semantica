@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Enumerable;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -87,33 +88,9 @@ class SearchService
             if (! $active) {
                 continue;
             }
-            $vector = $weight === 1.0 ? [] : ($vectors[json_encode($active->profile, JSON_THROW_ON_ERROR)] ??= $this->embeddingService->forProfile($active->profile)->generateEmbedding($query));
-            $size = max(1, (int) config('semantica.batch_size', 100));
-            $rows = Embedding::where('generation', $active->id);
-            $native = $vector !== [] && $active->driver !== 'json';
-            if ($native) {
-                $param = [json_encode($vector, JSON_THROW_ON_ERROR)];
-                $rows->select(['id', 'embeddable_id'])->selectRaw('1 - (embedding::vector <=> ?::vector) as score', $param);
-            }
-            // Hybrid scores and Scout pagination need the complete eligible set.
-            if ($native && $weight === 0.0 && ! $paginate && $limit <= 100) {
-                $keys = (clone $scope)->reorder()->select($model->getQualifiedKeyName().' as candidate');
-                if ($model->getKeyType() === 'int') {
-                    // Preserve the primary-key index on the eligible table during nearest-neighbour scans.
-                    $rows->whereIn(DB::raw("case when embeddable_id ~ '^-?[0-9]{1,19}$' then embeddable_id::bigint end"), $keys);
-                } else {
-                    $eligible = DB::query()->fromSub($keys, 'eligible')->selectRaw('candidate::text');
-                    $rows->whereIn('embeddable_id', $eligible);
-                }
-                if ($active->driver === 'hnsw') {
-                    $rows->orderByVectorDistance(new VectorColumn($active), $vector);
-                } else {
-                    $rows->orderByRaw('round((1 - (embedding::vector <=> ?::vector))::numeric,6) desc, embeddable_id collate "C"', $param);
-                }
-                $batches = [$rows->limit($limit)->get()];
-            } else {
-                $batches = $rows->lazyById($size)->chunk($size);
-            }
+            $profileKey = json_encode($active->profile, JSON_THROW_ON_ERROR);
+            $vector = $weight === 1.0 ? [] : ($vectors[$profileKey] ??= $this->embeddingService->forProfile($active->profile)->generateEmbedding($query));
+            $batches = $this->candidates($scope, $active, $vector, $limit, $weight, $paginate);
             foreach ($batches as $batch) {
                 $models = (clone $scope)->whereKey($batch->pluck('embeddable_id')->all())->get()->keyBy(fn (Model $m): string => (string) $m->getKey());
                 foreach ($batch as $row) {
@@ -121,7 +98,7 @@ class SearchService
                     if (! $record) {
                         continue;
                     }
-                    $score = $vector === [] ? 0.0 : ($native ? (float) $row->score : Embedding::cosineSimilarity($vector, $row->embedding));
+                    $score = $vector === [] ? 0.0 : ($active->driver !== 'json' ? (float) $row->score : Embedding::cosineSimilarity($vector, $row->embedding));
                     if ($weight > 0) {
                         $score = (1 - $weight) * max(0, $score) + $weight * self::keywords($query, EmbeddingService::text($record));
                     }
@@ -138,6 +115,42 @@ class SearchService
         }
 
         return ['hits' => $top, 'total' => $total];
+    }
+
+    /** @param Builder<covariant Model> $scope
+     * @param  array<float>  $vector
+     * @return iterable<Enumerable<int,Embedding>>
+     */
+    private function candidates(Builder $scope, Generation $active, array $vector, int $limit, float $weight, bool $paginate): iterable
+    {
+        $model = $scope->getModel();
+        $size = max(1, (int) config('semantica.batch_size', 100));
+        $rows = Embedding::where('generation', $active->id);
+        $native = $vector !== [] && $active->driver !== 'json';
+        if ($native) {
+            $param = [json_encode($vector, JSON_THROW_ON_ERROR)];
+            $rows->select(['id', 'embeddable_id'])->selectRaw('1 - (embedding::vector <=> ?::vector) as score', $param);
+        }
+        // Hybrid scores and Scout pagination need the complete eligible set.
+        if ($native && $weight === 0.0 && ! $paginate && $limit <= 100) {
+            $keys = (clone $scope)->reorder()->select($model->getQualifiedKeyName().' as candidate');
+            if ($model->getKeyType() === 'int') {
+                // Preserve the primary-key index on the eligible table during nearest-neighbour scans.
+                $rows->whereIn(DB::raw("case when embeddable_id ~ '^-?[0-9]{1,19}$' then embeddable_id::bigint end"), $keys);
+            } else {
+                $eligible = DB::query()->fromSub($keys, 'eligible')->selectRaw('candidate::text');
+                $rows->whereIn('embeddable_id', $eligible);
+            }
+            if ($active->driver === 'hnsw') {
+                $rows->orderByVectorDistance(new VectorColumn($active), $vector);
+            } else {
+                $rows->orderByRaw('round((1 - (embedding::vector <=> ?::vector))::numeric,6) desc, embeddable_id collate "C"', $param);
+            }
+
+            return [$rows->limit($limit)->get()];
+        }
+
+        return $rows->lazyById($size)->chunk($size);
     }
 
     private static function keywords(string $query, string $text): float

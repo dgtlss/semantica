@@ -51,3 +51,27 @@ jobs:
       - run: PGPASSWORD=testing psql -h 127.0.0.1 -U postgres semantica -c 'CREATE EXTENSION vector'
       - run: SEMANTICA_TEST_DB=pgsql SEMANTICA_TEST_PORT=5432 SEMANTICA_TEST_PASSWORD=testing composer test
       - run: SEMANTICA_TEST_DB=mysql SEMANTICA_TEST_PORT=3306 SEMANTICA_TEST_PASSWORD=testing composer test
+  consumer:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        laravel: ['12', '13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite
+          coverage: none
+      - name: Install package without optional dependencies
+        run: |
+          composer create-project laravel/laravel "$RUNNER_TEMP/consumer" "^${{ matrix.laravel }}.0" --no-install --no-scripts -n
+          cd "$RUNNER_TEMP/consumer"
+          cp .env.example .env
+          composer config repositories.semantica "{\"type\":\"path\",\"url\":\"$GITHUB_WORKSPACE\",\"options\":{\"versions\":{\"dgtlss/semantica\":\"2.x-dev\"}}}"
+          composer require dgtlss/semantica:2.x-dev --no-update
+          composer update --no-dev -n --prefer-dist
+          php artisan vendor:publish --tag=semantica-config
+          php artisan vendor:publish --tag=semantica-migrations
+          php "$GITHUB_WORKSPACE/.github/consumer.php" | tee smoke.log
+          grep '^OK ' smoke.log
