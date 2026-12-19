@@ -50,7 +50,7 @@ it('embeds a model', function (): void {
     $embeddingService->embed($model);
 
     $embedding = Embedding::where('embeddable_type', get_class($model))
-        ->where('embeddable_id', 1)
+        ->where('embeddable_id', $model->getKey())
         ->first();
 
     expect($embedding)->not->toBeNull();

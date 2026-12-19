@@ -16,6 +16,7 @@
         "illuminate/console": "^12.0 || ^13.0",
         "illuminate/cache": "^12.0 || ^13.0",
         "illuminate/http": "^12.0 || ^13.0",
+        "illuminate/pagination": "^12.0 || ^13.0",
         "illuminate/queue": "^12.0 || ^13.0",
         "illuminate/bus": "^12.0 || ^13.0",
         "illuminate/events": "^12.0 || ^13.0"

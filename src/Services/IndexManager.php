@@ -2,6 +2,8 @@
 
 namespace Dgtlss\Semantica\Services;
 
+use Dgtlss\Semantica\Events\ModelEmbedded;
+use Dgtlss\Semantica\Events\ReindexCompleted;
 use Dgtlss\Semantica\Models\Embedding;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
@@ -65,28 +67,35 @@ final class IndexManager
     private function write(Generation $g, string $type, string $key, ?Model $model, bool $dry = false): string
     {
         $identity = ['generation' => $g->id, 'embeddable_type' => $type, 'embeddable_id' => $key];
-        $row = Embedding::where($identity)->first();
-        $text = $model ? EmbeddingService::text($model) : '';
-        if ($text === '') {
-            if (! $row) {
-                return 'unchanged';
-            }
-            if (! $dry) {
-                $row->delete();
-            }
-
-            return 'removed';
-        }
-        $fingerprint = hash('sha256', $text);
-        if ($row?->fingerprint === $fingerprint) {
+        $existing = Embedding::where($identity)->orderBy('part')->get();
+        $texts = $model ? Passages::split($model) : [];
+        $hashes = array_map(fn ($text) => hash('sha256', $text), $texts);
+        if ($existing->pluck('fingerprint')->all() === $hashes) {
             return 'unchanged';
         }
-        if (! $dry) {
-            $vector = $this->service->forProfile($g->profile)->generateEmbedding($text);
-            Embedding::upsert([$identity + ['fingerprint' => $fingerprint, 'embedding' => json_encode($vector, JSON_THROW_ON_ERROR)]], array_keys($identity), ['fingerprint', 'embedding']);
+        $status = ! $texts ? 'removed' : ($existing->isEmpty() ? 'inserted' : 'updated');
+        if ($dry) {
+            return $status;
+        }
+        $provider = $this->service->forProfile($g->profile);
+        $prior = $existing->keyBy('fingerprint');
+        $rows = [];
+        foreach ($texts as $part => $text) {
+            $fingerprint = $hashes[$part];
+            $vector = $prior->get($fingerprint)->embedding ?? $provider->generateEmbedding($text);
+            $rows[] = $identity + compact('part', 'fingerprint') + ['parts' => count($texts), 'embedding' => json_encode($vector, JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()];
+        }
+        DB::transaction(function () use ($identity, $rows) {
+            Embedding::where($identity)->delete();
+            foreach (array_chunk($rows, 90) as $batch) {
+                Embedding::insert($batch);
+            }
+        });
+        if ($rows) {
+            event(new ModelEmbedded($type, $key, count($rows)));
         }
 
-        return $row ? 'updated' : 'inserted';
+        return $status;
     }
 
     /** @return array<string,int> */
@@ -103,7 +112,7 @@ final class IndexManager
         }
         $active = self::active($model->getMorphClass());
         if ($active) {
-            foreach (Embedding::where('generation', $active->id)->select(['id', 'embeddable_id'])->lazyById($chunk)->chunk($chunk) as $rows) {
+            foreach (Embedding::where('generation', $active->id)->where('part', 0)->select(['id', 'embeddable_id'])->lazyById($chunk)->chunk($chunk) as $rows) {
                 $keys = $rows->pluck('embeddable_id')->all();
                 $known = $model->newQuery()->whereKey($keys)->pluck($model->getKeyName())->all();
                 foreach (array_diff($keys, $known) as $key) {
@@ -136,7 +145,10 @@ final class IndexManager
             $target->verify();
             $this->activate($model, $target);
 
-            return Embedding::where('generation', $target->id)->count();
+            $total = Embedding::where('generation', $target->id)->where('part', 0)->count();
+            event(new ReindexCompleted($type, $total));
+
+            return $total;
         } finally {
             $lock->release();
         }
@@ -204,21 +216,21 @@ final class IndexManager
         foreach ($source->lazyById($chunk)->chunk($chunk) as $records) {
             $rows = [];
             foreach ($records as $record) {
-                $text = EmbeddingService::text($record);
-                if ($text === '') {
-                    continue;
+                $texts = Passages::split($record);
+                foreach ($texts as $part => $text) {
+                    $rows[] = [
+                        'part' => $part, 'parts' => count($texts),
+                        'generation' => $target->id,
+                        'embeddable_type' => $type,
+                        'embeddable_id' => (string) $record->getKey(),
+                        'fingerprint' => hash('sha256', $text),
+                        'embedding' => json_encode($provider->generateEmbedding($text), JSON_THROW_ON_ERROR),
+                    ];
                 }
-                $rows[] = [
-                    'generation' => $target->id,
-                    'embeddable_type' => $type,
-                    'embeddable_id' => (string) $record->getKey(),
-                    'fingerprint' => hash('sha256', $text),
-                    'embedding' => json_encode($provider->generateEmbedding($text), JSON_THROW_ON_ERROR),
-                ];
             }
             // Commit rows and their cursor together. Provider calls stay outside the transaction.
             DB::transaction(function () use ($rows, $state, $records) {
-                foreach (array_chunk($rows, 100) as $batch) {
+                foreach (array_chunk($rows, 90) as $batch) {
                     Embedding::insert(array_map(fn ($row) => $row + ['created_at' => now(), 'updated_at' => now()], $batch));
                 }
                 $state->update(['checkpoint' => ($records->last() ?? throw new RuntimeException('Empty batch'))->getKey()]);

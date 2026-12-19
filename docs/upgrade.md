@@ -1,5 +1,9 @@
 # Moving to Semantica 2
 
+## From an earlier v2 checkout
+
+Run `php artisan semantica:install` and `php artisan migrate`. Merge new keys from the default configuration, then restart workers. The additional migration retains existing vectors as single passages. Run `semantica:index` per model to apply chunk boundaries to existing content. A schema rollback requires removing multi-passage data first, including retained snapshots. Keep backups.
+
 ## From Semantica 1
 
 1. **Prepare.** Back up the database, published configuration and previous deployment. Upgrade to PHP 8.4+ and Laravel 12.62+ or 13. Keep v1 serving on its previous release while preparing v2 separately. Budget for fresh embeddings and storage for both versions.

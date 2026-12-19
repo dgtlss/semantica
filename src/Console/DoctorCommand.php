@@ -45,6 +45,9 @@ class DoctorCommand extends Command
                     throw new \RuntimeException('Publish and run Semantica migrations.');
                 }
             }
+            if (! Schema::hasColumns('semantica_embeddings', ['part', 'parts']) || ! Schema::hasColumn('semantica_usage', 'estimated')) {
+                throw new \RuntimeException('Run semantica:install and migrate before indexing passages.');
+            }
             foreach (DB::table('semantica_indexes')->get() as $entry) {
                 $active = Generation::from($entry->active);
                 $this->line($entry->type.' active: '.($active->driver ?? 'none').' / pending: '.($entry->building ? 'yes' : 'no').' / rollback: '.($entry->previous ? 'yes' : 'no'));

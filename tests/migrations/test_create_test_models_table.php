@@ -15,7 +15,7 @@ return new class extends Migration
         });
         Schema::create('test_models', function (Blueprint $table) {
             $table->id();
-            $table->string('content');
+            $table->text('content');
             $table->timestamps();
             $table->softDeletes();
             $table->integer('tenant')->default(1);

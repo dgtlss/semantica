@@ -6,7 +6,7 @@ class OllamaEmbeddingProvider extends HttpProvider
 {
     public function generateEmbedding(string $text): array
     {
-        return $this->request(
+        return $this->request($text,
             'ollama',
             rtrim($this->config['base_url'], '/').'/api/embed',
             [],

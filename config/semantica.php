@@ -25,9 +25,13 @@ return [
     'auto_embed' => env('SEMANTICA_AUTO_EMBED', false),
     'queue' => env('SEMANTICA_QUEUE'), // null for synchronous processing
     'cache' => [
-        'enabled' => env('SEMANTICA_CACHE_ENABLED', true), 'ttl' => 3600, 'prefix' => 'semantica:',
+        'enabled' => env('SEMANTICA_CACHE_ENABLED', true), 'ttl' => (int) env('SEMANTICA_CACHE_TTL', 3600), 'prefix' => 'semantica:',
     ],
     'batch_size' => (int) env('SEMANTICA_BATCH_SIZE', 100),
+    'chunking' => ['chunk_size' => 8000, 'overlap' => 0, 'strategy' => 'paragraph'],
+    'budget' => ['daily' => null, 'monthly' => null, 'currency' => 'GBP', 'action' => 'pause', 'warnings' => [80, 95]],
+    // Explicitly list only providers serving the same vector space. Set 'space' on each provider.
+    'failover' => [],
     'usage' => env('SEMANTICA_USAGE', false),
     'pricing' => [], // 'openai:text-embedding-3-small' => ['per_million'=>0.02, 'currency'=>'USD']
 ];

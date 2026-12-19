@@ -2,6 +2,7 @@
 
 namespace Dgtlss\Semantica\Services;
 
+use Dgtlss\Semantica\Events\SearchPerformed;
 use Dgtlss\Semantica\Facades\AIFactory;
 use Dgtlss\Semantica\Models\Embedding;
 use Illuminate\Database\Eloquent\Builder;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * @phpstan-type Hit array{model:Model,similarity:float}
+ * @phpstan-type Hit array{model:Model,similarity:float,passage?:string,part?:int}
  */
 class SearchService
 {
@@ -29,6 +30,14 @@ class SearchService
     public function generateCompletion(string $prompt, array $options = []): string
     {
         return AIFactory::generate($prompt, $options);
+    }
+
+    /** @var list<string> */
+    private array $usage = [];
+
+    public function lastUsage(): string
+    {
+        return implode(', ', $this->usage) ?: 'No provider calls';
     }
 
     public function embed(Model $model): void
@@ -59,10 +68,12 @@ class SearchService
 
     /** @param Builder<covariant Model>|string|null $modelType
      * @return array{hits:list<Hit>,total:int} */
-    public function rank(string $query, string|Builder|null $modelType, int $limit, ?float $threshold, float $weight = 0, bool $paginate = false): array
+    public function rank(string $query, string|Builder|null $modelType, int $limit, ?float $threshold, float $weight = 0, bool $paginate = false, ?Model $source = null): array
     {
+        $start = hrtime(true);
+        $this->usage = [];
         $query = EmbeddingService::normalize($query);
-        if ($query === '' || ! is_finite($weight) || $weight < 0 || $weight > 1 || $limit < 1) {
+        if (($query === '' && ! $source) || ! is_finite($weight) || $weight < 0 || $weight > 1 || $limit < 1) {
             throw new InvalidArgumentException('Invalid query, weight or limit.');
         }
         $threshold = max(0, min(1, $threshold ?? config('semantica.similarity.threshold', 0.7)));
@@ -86,33 +97,73 @@ class SearchService
             $model = $scope->getModel();
             $active = IndexManager::active($model->getMorphClass());
             if (! $active) {
+                if ($source) {
+                    throw new InvalidArgumentException('Index this record before requesting recommendations.');
+                }
+
                 continue;
             }
             $profileKey = json_encode($active->profile, JSON_THROW_ON_ERROR);
-            $vector = $weight === 1.0 ? [] : ($vectors[$profileKey] ??= $this->embeddingService->forProfile($active->profile)->generateEmbedding($query));
+            if ($source) {
+                $seeds = Embedding::where('generation', $active->id)->where('embeddable_id', $source->getKey())->get()->pluck('embedding')->all();
+                if (! $seeds) {
+                    throw new InvalidArgumentException('Index this record before requesting recommendations.');
+                }
+                $scope->whereKeyNot($source->getKey());
+                $vector = [];
+            } else {
+                if ($weight !== 1.0 && ! isset($vectors[$profileKey])) {
+                    $client = $this->embeddingService->forProfile($active->profile);
+                    $vectors[$profileKey] = $client->generateEmbedding($query);
+                    $this->usage[] = $client->usage ?? 'Cache hit';
+                }
+                $vector = $vectors[$profileKey] ?? [];
+                $seeds = [];
+            }
             $batches = $this->candidates($scope, $active, $vector, $limit, $weight, $paginate);
             foreach ($batches as $batch) {
                 $models = (clone $scope)->whereKey($batch->pluck('embeddable_id')->all())->get()->keyBy(fn (Model $m): string => (string) $m->getKey());
-                foreach ($batch as $row) {
-                    $record = $models->get($row->embeddable_id);
+                foreach ($batch as $head) {
+                    $matches = $head->getRelation('matches');
+                    $head->unsetRelation('matches');
+                    $record = $models->get($head->embeddable_id);
                     if (! $record) {
                         continue;
                     }
-                    $score = $vector === [] ? 0.0 : ($active->driver !== 'json' ? (float) $row->score : Embedding::cosineSimilarity($vector, $row->embedding));
-                    if ($weight > 0) {
-                        $score = (1 - $weight) * max(0, $score) + $weight * self::keywords($query, EmbeddingService::text($record));
+                    $passages = $head->parts > 1 || $weight > 0 ? Passages::split($record) : [];
+                    $best = null;
+                    foreach ($matches as $row) {
+                        $passage = $passages[$row->part] ?? '';
+                        if ($head->parts > 1 && hash('sha256', $passage) !== $row->fingerprint) {
+                            continue;
+                        }
+                        if ($seeds) {
+                            $score = max(array_map(fn ($seed) => Embedding::cosineSimilarity($seed, $row->embedding), $seeds));
+                        } else {
+                            $score = $vector === [] ? 0.0 : ($active->driver !== 'json' ? (float) $row->score : Embedding::cosineSimilarity($vector, $row->embedding));
+                        }
+                        if ($weight > 0) {
+                            $score = (1 - $weight) * max(0, $score) + $weight * self::keywords($query, $passage);
+                        }
+                        $score = round(max(-1, min(1, $score)), 6);
+                        if ($score < $threshold || ($weight > 0 && $score <= 0) || ($best && $score <= $best['similarity'])) {
+                            continue;
+                        }
+                        $best = ['model' => $record, 'similarity' => $score];
+                        if ($head->parts > 1) {
+                            $best += ['passage' => $passage, 'part' => $row->part];
+                        }
                     }
-                    $score = round(max(-1, min(1, $score)), 6);
-                    if ($score < $threshold || ($weight > 0 && $score <= 0)) {
-                        continue;
+                    if ($best) {
+                        $total++;
+                        $top[] = $best;
                     }
-                    $total++;
-                    $top[] = ['model' => $record, 'similarity' => $score];
                 }
                 usort($top, static fn ($a, $b) => $b['similarity'] <=> $a['similarity'] ?: strcmp($a['model']::class, $b['model']::class) ?: strcmp((string) $a['model']->getKey(), (string) $b['model']->getKey()));
                 $top = array_slice($top, 0, $limit);
             }
         }
+        event(new SearchPerformed(count($top), (hrtime(true) - $start) / 1e6, $weight > 0));
 
         return ['hits' => $top, 'total' => $total];
     }
@@ -129,7 +180,7 @@ class SearchService
         $native = $vector !== [] && $active->driver !== 'json';
         if ($native) {
             $param = [json_encode($vector, JSON_THROW_ON_ERROR)];
-            $rows->select(['id', 'embeddable_id'])->selectRaw('1 - (embedding::vector <=> ?::vector) as score', $param);
+            $rows->select(['id', 'embeddable_id', 'part', 'parts', 'fingerprint'])->selectRaw('1 - (embedding::vector <=> ?::vector) as score', $param);
         }
         // Hybrid scores and Scout pagination need the complete eligible set.
         if ($native && $weight === 0.0 && ! $paginate && $limit <= 100) {
@@ -147,10 +198,31 @@ class SearchService
                 $rows->orderByRaw('round((1 - (embedding::vector <=> ?::vector))::numeric,6) desc, embeddable_id collate "C"', $param);
             }
 
-            return [$rows->limit($limit)->get()];
+            $count = $limit;
+            do {
+                $matches = (clone $rows)->limit($count)->get();
+                $heads = $matches->unique('embeddable_id')->values();
+                $count *= 2;
+            } while (count($heads) < $limit && count($matches) === $count / 2 && $count <= 4096);
+            if (count($heads) >= $limit || count($matches) < $count / 2 || $active->driver === 'hnsw') {
+                foreach ($heads as $head) {
+                    $head->setRelation('matches', [$head]);
+                }
+                yield $heads;
+
+                return;
+            }
+            $rows->reorder();
         }
 
-        return $rows->lazyById($size)->chunk($size);
+        foreach ((clone $rows)->where('part', 0)->lazyById($size)->chunk($size) as $batch) {
+            $keys = $batch->filter(fn ($row) => $row->parts > 1)->pluck('embeddable_id')->all();
+            $others = $keys ? (clone $rows)->whereIn('embeddable_id', $keys)->where('part', '>', 0)->orderBy('part')->get()->groupBy('embeddable_id') : null;
+            foreach ($batch as $head) {
+                $head->setRelation('matches', [$head, ...($others?->get($head->embeddable_id)?->all() ?? [])]);
+            }
+            yield $batch;
+        }
     }
 
     private static function keywords(string $query, string $text): float

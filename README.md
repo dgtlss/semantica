@@ -13,8 +13,7 @@ For a local checkout, add a Composer path repository in your Laravel application
 ```sh
 composer config repositories.semantica path "$HOME/Packages/semantica"
 composer require 'dgtlss/semantica:2.x-dev'
-php artisan vendor:publish --tag=semantica-config
-php artisan vendor:publish --tag=semantica-migrations
+php artisan semantica:install
 php artisan migrate
 ```
 
@@ -62,6 +61,45 @@ $matches = Semantica::hybrid('valve XR-40', $visible, keywordWeight: 0.65);
 
 Cosine search defaults to a 0.7 threshold. Change `SEMANTICA_SIMILARITY_THRESHOLD` or pass `threshold`. Hybrid search combines the fraction of unique query terms present in the configured fields with nonnegative cosine similarity. Terms are case-insensitive and preserve hyphens and underscores. Weight 1 uses keywords alone on indexed rows with no query embedding. The default weight is 0.5. The hybrid threshold applies to the final score and defaults to zero, excluding zero scores.
 
+## Passages and fluent queries
+
+Add `embeddingOptions()` to a model using `HasEmbeddings`, or set `chunking` in the package config.
+
+```php
+public function embeddingOptions(): array
+{
+    return ['chunk_size' => 1000, 'overlap' => 150, 'strategy' => 'paragraph'];
+}
+```
+
+The default is 8,000 characters with no overlap. Supported strategies are `paragraph`, `sentence`, `word` and `fixed`. Choose a positive size up to 8,000 and an overlap below the size. The index stores vectors and fingerprints. It reconstructs passage text from the model on retrieval. Reconcile after changing fields or boundaries. The best matching passage determines the parent score. Each parent appears once. Multi-passage hits include `passage` and a zero-based `part`. The `embedding()` relation returns the first vector.
+
+```php
+$hits = Post::semanticSearch('a sheltered walk')
+    ->where('published', true)->threshold(0.75)->limit(10)->hits();
+
+$posts = Post::hybridSearch('Edale trail')
+    ->keywordWeight(0.35)->paginate(15);
+
+$related = $post->similar()->where('published', true)->limit(5)->get();
+$five = $post->similar(5);
+```
+
+Use `filter(fn ($query) => ...)` for custom constraints. Recommendations exclude the original model and compare stored passage vectors without generating a query embedding. Index the source first.
+
+## Artisan tools
+
+| Command | Behaviour |
+| --- | --- |
+| `semantica:install` | Publish missing migrations and config, preserving edits. Review settings and run `php artisan migrate`. |
+| `semantica:search "a rainy walk" --interactive` | Explore scores, excerpts, latency and provider usage. Optional `--model`, `--threshold`, `--limit` and `--weight` flags. Empty input exits. |
+| `semantica:estimate 'App\Models\Post'` | Estimate rebuild requests, tokens and cost offline before cache hits. |
+| `semantica:stats` | List drivers, record and passage counts, rebuilds and rollback availability. |
+| `semantica:health` | Check the corpus offline. A nonzero exit signals missing, stale or orphaned data, profile drift, a pending build or a failed check. |
+| `semantica:prune --dry-run` | Preview missing source rows. Omit `--dry-run` to delete their active vectors. This checks physical existence without global scopes. |
+
+The last three commands accept an optional model argument. The search playground reads model text and may invoke a paid provider.
+
 ## Providers and storage
 
 | `SEMANTICA_PROVIDER` | Credentials or endpoint | Default model | Dimensions |
@@ -72,7 +110,7 @@ Cosine search defaults to a 0.7 threshold. Change `SEMANTICA_SIMILARITY_THRESHOL
 
 See [provider settings](config/semantica.php) for model and dimension overrides. Consult the [OpenAI](https://platform.openai.com/docs/api-reference/embeddings/create), [Gemini](https://ai.google.dev/gemini-api/docs/embeddings) and [Ollama](https://docs.ollama.com/api/embed) embedding APIs when selecting models. Ollama must have the model installed. Bind `Dgtlss\Semantica\Services\Providers\EmbeddingProviderInterface` for custom providers and assign a distinct provider name. Keep a custom provider compatible with its stored profile during migrations.
 
-Text is stripped of HTML and whitespace is normalised. Invalid UTF-8 and inputs over 8,000 characters are rejected. Split longer content before indexing. Empty fields remove a record from the index. The string `0` is valid. Provider token limits still apply. Vectors must have finite numeric values, positive norm and the expected length. Transient failures get up to three attempts. Cache keys separate provider, model, dimensions, preprocessing version and text. `SEMANTICA_CACHE_ENABLED=false` disables embedding caching.
+Text is stripped of HTML and whitespace is normalised. Invalid UTF-8 is rejected. Longer documents are split automatically. Individual queries and direct embedding requests are limited to 8,000 characters. Empty fields remove a record from the index. The string `0` is valid. Provider token limits still apply. Vectors must have finite numeric values, positive norm and the expected length. Transient failures get up to three attempts. Cache keys separate provider, model, dimensions, preprocessing version and text. `SEMANTICA_CACHE_ENABLED=false` disables embedding caching.
 
 | `SEMANTICA_DRIVER` | When to use it |
 | --- | --- |
@@ -81,6 +119,24 @@ Text is stripped of HTML and whitespace is normalised. Invalid UTF-8 and inputs 
 | `hnsw` | PostgreSQL approximate nearest neighbours. Builds a partial HNSW expression index per generation. May miss matches or return fewer results, especially with selective filters. |
 
 Enable the [pgvector extension](https://github.com/pgvector/pgvector) in the database before selecting a native driver. HNSW needs index creation privileges and supports up to 2,000 dimensions here. Exact pgvector supports up to 16,000. Hybrid ranking and Scout pagination scan the complete candidate set. Keep models and package tables on the same default connection. Integer, UUID and ULID keys and Laravel morph maps are supported.
+
+### Compatible failover
+
+Transient faults and rate limits are retried before using explicit `failover` entries. Both clients must have the same dimensions and a matching nonempty `space` setting. This is your assertion that they use the same embedding space and are approved to receive the same data.
+
+For two deployments of the same model, set `space` to `primary-v1` in the existing `openai` settings and add the following to the config. Provide the replica API root, including the version path, and its own key. Set a price for each named provider when budgeting.
+
+```php
+'replica' => [
+    'driver' => 'openai',
+    'base_url' => env('REPLICA_URL'),
+    'api_key' => env('REPLICA_KEY'),
+    'model' => 'text-embedding-3-small',
+    'dimensions' => 1536,
+    'space' => 'primary-v1',
+],
+'failover' => ['openai' => ['replica']],
+```
 
 ## Keeping the index current
 
@@ -126,7 +182,22 @@ Post::search('valve XR-40')->where('published', true)->hybrid(3, 1)->paginate(15
 
 These estimates exclude text generation and are only as accurate as supplied rates and provider usage. Store and rotate usage history according to your retention policy.
 
+**Budgets** — Configure `budget` with `daily`, `monthly`, `currency`, `warnings` (whole percentages) and `action` (`pause` or `warn`). Limits default to null. Setting a limit enables usage tracking for built-in clients and requires matching prices. Shared cache locks coordinate reservations. Preflight estimates use four UTF-8 bytes per token. Reported counts replace estimates when available. Actual charges can exceed a limit, especially with retries or inaccurate token estimates. Audit outstanding estimates after a hard worker shutdown. Custom providers must implement their own accounting.
+
 **Synapse** — See the [migration map](docs/upgrade.md#synapse) for source fields, similarity scopes, explicit augmentation and factory helpers.
+
+## Events and fakes
+
+Listen under `Dgtlss\Semantica\Events` for `EmbeddingGenerated`, `EmbeddingFailed`, `ModelEmbedded`, `ProviderFailedOver`, `SearchPerformed`, `ReindexCompleted`, `BudgetWarning` and `BudgetExceeded`.
+
+Use a fresh test database. The fake enables synchronous automatic indexing, turns off embedding caching and never needs API credentials. Optionally provide text-to-vector fixtures or exceptions.
+
+```php
+Semantica::fake();
+$post = Post::factory()->create(['body' => 'Edale']);
+Semantica::assertEmbedded($post);
+Semantica::assertNothingFailed();
+```
 
 ## Development
 

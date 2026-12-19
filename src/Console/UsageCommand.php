@@ -17,8 +17,8 @@ class UsageCommand extends Command
         if ($since = $this->option('since')) {
             $query->where('created_at', '>=', $since);
         }
-        $rows = $query->selectRaw('provider,model,currency,count(*) as calls,sum(tokens) as tokens,count(*)-count(tokens) as unknown,sum(cost) as estimated')->groupBy('provider', 'model', 'currency')->get();
-        $this->table(['Provider', 'Model', 'Currency', 'Calls', 'Tokens', 'Unknown calls', 'Estimate'], $rows->map(fn ($r) => (array) $r)->all());
+        $rows = $query->selectRaw('provider,model,currency,count(*) as calls,sum(tokens) as tokens,count(*)-count(tokens) as unknown,sum(cost) as estimated, sum(case when estimated then 1 else 0 end) as reservations')->groupBy('provider', 'model', 'currency')->get();
+        $this->table(['Provider', 'Model', 'Currency', 'Calls', 'Tokens', 'Unknown calls', 'Estimate', 'Token estimates'], $rows->map(fn ($r) => (array) $r)->all());
 
         return 0;
     }

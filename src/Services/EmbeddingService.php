@@ -2,11 +2,17 @@
 
 namespace Dgtlss\Semantica\Services;
 
+use Dgtlss\Semantica\Events\EmbeddingFailed;
+use Dgtlss\Semantica\Events\EmbeddingGenerated;
+use Dgtlss\Semantica\Events\ProviderFailedOver;
 use Dgtlss\Semantica\Models\Embedding;
 use Dgtlss\Semantica\Services\Providers\EmbeddingProviderInterface;
 use Dgtlss\Semantica\Services\Providers\GeminiEmbeddingProvider;
+use Dgtlss\Semantica\Services\Providers\HttpProvider;
 use Dgtlss\Semantica\Services\Providers\OllamaEmbeddingProvider;
 use Dgtlss\Semantica\Services\Providers\OpenAIEmbeddingProvider;
+use Dgtlss\Semantica\Services\Providers\ProviderUnavailable;
+use Dgtlss\Semantica\Testing\FakeEmbeddings;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
@@ -22,10 +28,15 @@ class EmbeddingService
     {
         $name = $config['provider'];
 
-        return match ($name) {
-            'openai' => new OpenAIEmbeddingProvider($config[$name]),
-            'gemini' => new GeminiEmbeddingProvider($config[$name]),
-            'ollama' => new OllamaEmbeddingProvider($config[$name]),
+        $settings = ['name' => $name] + ($config[$name] ?? []);
+        if ($name !== 'openai' && ($settings['driver'] ?? null) === 'openai' && empty($settings['base_url'])) {
+            throw new InvalidArgumentException('Configure a base_url for the OpenAI-compatible replica.');
+        }
+
+        return match ($settings['driver'] ?? $name) {
+            'openai' => new OpenAIEmbeddingProvider($settings),
+            'gemini' => new GeminiEmbeddingProvider($settings),
+            'ollama' => new OllamaEmbeddingProvider($settings),
             default => throw new InvalidArgumentException('Unsupported provider. Choose openai, gemini, ollama or bind EmbeddingProviderInterface.'),
         };
     }
@@ -44,6 +55,9 @@ class EmbeddingService
     /** @param array<string,mixed> $profile */
     public function forProfile(array $profile): self
     {
+        if ($this->provider instanceof FakeEmbeddings && $profile != $this->profile()) {
+            throw new RuntimeException('Use a fresh test index with Semantica::fake().');
+        }
         if ($profile == $this->profile()) {
             return $this;
         }
@@ -75,6 +89,7 @@ class EmbeddingService
     /** @return array<float> */
     public function generateEmbedding(string $text): array
     {
+        $this->usage = null;
         $text = self::normalize($text);
         if ($text === '') {
             throw new InvalidArgumentException('Embedding text is empty.');
@@ -83,8 +98,16 @@ class EmbeddingService
         $key = $cache['prefix'].hash('sha256', json_encode($this->profile(), JSON_THROW_ON_ERROR).$text);
         $vector = $cache['enabled'] ? Cache::get($key) : null;
         $new = $vector === null;
-        $vector ??= $this->provider->generateEmbedding($text);
-        Embedding::norm($vector, $this->provider->getDimensions());
+        $name = $this->config['provider'];
+        try {
+            $vector ??= $this->request($text, $name);
+            if (! $new) {
+                Embedding::norm($vector, $this->provider->getDimensions());
+            }
+        } catch (\Throwable $e) {
+            event(new EmbeddingFailed($name, $this->provider->getModel(), $e::class));
+            throw $e;
+        }
         if ($new && $cache['enabled']) {
             Cache::put($key, $vector, $cache['ttl']);
         }
@@ -92,14 +115,62 @@ class EmbeddingService
         return $vector;
     }
 
+    /** @return array<float> */
+    private function request(string $text, string $primary): array
+    {
+        try {
+            $vector = $this->provider->generateEmbedding($text);
+            Embedding::norm($vector, $this->provider->getDimensions());
+            $this->track($primary, $this->provider);
+
+            return $vector;
+        } catch (ProviderUnavailable $error) {
+            $space = $this->config[$primary]['space'] ?? null;
+            if (! $space || $this->provider->getModel() !== config("semantica.$primary.model")) {
+                throw $error;
+            }
+            foreach ($this->config['failover'][$primary] ?? [] as $name) {
+                if ($primary === $name || ($this->config[$name]['space'] ?? null) !== $space) {
+                    continue;
+                }
+                $fallback = self::provider(['provider' => $name] + $this->config);
+                if ($fallback->getDimensions() !== $this->provider->getDimensions()) {
+                    continue;
+                }
+                try {
+                    $vector = $fallback->generateEmbedding($text);
+                } catch (ProviderUnavailable) {
+                    continue;
+                }
+                Embedding::norm($vector, $fallback->getDimensions());
+                $this->track($name, $fallback);
+                event(new ProviderFailedOver($primary, $name));
+
+                return $vector;
+            }
+            throw $error;
+        }
+    }
+
+    public ?string $usage = null;
+
+    private function track(string $provider, EmbeddingProviderInterface $client): void
+    {
+        $tokens = $client instanceof HttpProvider ? $client->tokens() : null;
+        event(new EmbeddingGenerated($provider, $client->getModel(), $client->getDimensions()));
+        $this->usage = $provider.' / '.$client->getModel().' · '.($tokens === null ? 'tokens unknown' : $tokens.' tokens');
+    }
+
     public static function text(Model $model): string
     {
-        if (method_exists($model, 'getEmbeddingText')) {
-            return self::normalize($model->getEmbeddingText());
-        }
         $fields = config('semantica.fields', [])[$model::class] ?? ['content'];
+        $raw = method_exists($model, 'getEmbeddingText') ? $model->getEmbeddingText() : implode(' ', array_map(fn ($field) => $model->getAttribute($field), $fields));
+        if (! mb_check_encoding($raw, 'UTF-8')) {
+            throw new InvalidArgumentException('Expected UTF-8.');
+        }
+        $raw = strip_tags((string) preg_replace('~</?(?:p|div|br|li|h[1-6])\b[^>]*>~i', "\n", $raw));
 
-        return self::normalize(implode(' ', array_map(fn ($field) => $model->getAttribute($field), $fields)));
+        return trim((string) preg_replace(['/[\h]+/u', '/\s*\R\s*/u'], [' ', "\n"], $raw));
     }
 
     public function embed(Model $model): void

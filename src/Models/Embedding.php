@@ -9,6 +9,8 @@ use InvalidArgumentException;
 /** @property array<float> $embedding
  * @property string $embeddable_id
  * @property string $embeddable_type
+ * @property int $part
+ * @property int $parts
  * @property float $score
  * @property string $fingerprint */
 class Embedding extends Model

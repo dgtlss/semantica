@@ -6,9 +6,9 @@ class OpenAIEmbeddingProvider extends HttpProvider
 {
     public function generateEmbedding(string $text): array
     {
-        return $this->request(
+        return $this->request($text,
             'openai',
-            'https://api.openai.com/v1/embeddings',
+            rtrim($this->config['base_url'] ?? 'https://api.openai.com/v1', '/').'/embeddings',
             ['Authorization' => 'Bearer '.$this->apiKey()],
             ['model' => $this->getModel(), 'input' => $text, 'dimensions' => $this->getDimensions()],
             'data.0.embedding',

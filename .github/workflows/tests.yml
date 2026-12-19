@@ -71,7 +71,10 @@ jobs:
           composer config repositories.semantica "{\"type\":\"path\",\"url\":\"$GITHUB_WORKSPACE\",\"options\":{\"versions\":{\"dgtlss/semantica\":\"2.x-dev\"}}}"
           composer require dgtlss/semantica:2.x-dev --no-update
           composer update --no-dev -n --prefer-dist
-          php artisan vendor:publish --tag=semantica-config
-          php artisan vendor:publish --tag=semantica-migrations
+          php artisan semantica:install
+          # Emulate the timestamp of a prior v2 installation.
+          mv database/migrations/*_create_semantica_tables.php database/migrations/2026_01_01_000000_create_semantica_tables.php
+          php artisan semantica:install
+          test "$(find database/migrations -name '*_semantica_tables.php' | wc -l)" -eq 2
           php "$GITHUB_WORKSPACE/.github/consumer.php" | tee smoke.log
           grep '^OK ' smoke.log

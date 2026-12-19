@@ -3,8 +3,14 @@
 namespace Dgtlss\Semantica\Providers;
 
 use Dgtlss\Semantica\Console\DoctorCommand;
+use Dgtlss\Semantica\Console\EstimateCommand;
+use Dgtlss\Semantica\Console\HealthCommand;
 use Dgtlss\Semantica\Console\IndexCommand;
+use Dgtlss\Semantica\Console\InstallCommand;
+use Dgtlss\Semantica\Console\PruneCommand;
 use Dgtlss\Semantica\Console\ReindexCommand;
+use Dgtlss\Semantica\Console\SearchCommand;
+use Dgtlss\Semantica\Console\StatsCommand;
 use Dgtlss\Semantica\Console\UsageCommand;
 use Dgtlss\Semantica\ScoutEngine;
 use Dgtlss\Semantica\Services\EmbeddingService;
@@ -28,8 +34,27 @@ class SemanticaServiceProvider extends ServiceProvider
         }
         if ($this->app->runningInConsole()) {
             $this->publishes([__DIR__.'/../../config/semantica.php' => config_path('semantica.php')], 'semantica-config');
-            $this->publishesMigrations([__DIR__.'/../../database/migrations' => database_path('migrations')], 'semantica-migrations');
-            $this->commands([IndexCommand::class, ReindexCommand::class, DoctorCommand::class, UsageCommand::class]);
+            // Laravel timestamps migrations when publishing a directory. Reuse the
+            // first published filename so a later install only adds new migrations.
+            $paths = [];
+            foreach (glob(__DIR__.'/../../database/migrations/*.php') ?: [] as $offset => $source) {
+                $suffix = substr(basename($source), 17);
+                $published = glob(database_path('migrations/*'.$suffix)) ?: [];
+                $paths[$source] = $published[0] ?? database_path('migrations/'.date('Y_m_d_His', time() + $offset).$suffix);
+            }
+            $this->publishes($paths, 'semantica-migrations');
+            $this->commands([
+                IndexCommand::class,
+                ReindexCommand::class,
+                DoctorCommand::class,
+                UsageCommand::class,
+                HealthCommand::class,
+                StatsCommand::class,
+                PruneCommand::class,
+                EstimateCommand::class,
+                InstallCommand::class,
+                SearchCommand::class,
+            ]);
         }
     }
 }
