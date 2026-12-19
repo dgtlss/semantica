@@ -52,7 +52,7 @@ class HealthCommand extends Command
                                 $missing++;
                             }
 
-continue;
+                            continue;
                         }
                         $seen++;
                         if ($actual->pluck('fingerprint')->all() !== $expected) {
