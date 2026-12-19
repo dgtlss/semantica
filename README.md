@@ -2,17 +2,14 @@
 
 Search Eloquent records by meaning, exact terms, or a weighted combination. Start with your existing database. Move ranking to PostgreSQL with pgvector when you need faster retrieval.
 
-**Version 2 development branch** · PHP 8.4 or 8.5 · Laravel 12.62+ or 13.x
+**Version 2.0.0** · PHP 8.4 or 8.5 · Laravel 12.62+ or 13.x
 
 [Upgrade from v1 or Synapse](docs/upgrade.md) · [Benchmarks](docs/benchmarks.md) · [Changes](CHANGELOG.md)
 
 ## First search
 
-For a local checkout, add a Composer path repository in your Laravel application. Adjust the path to match your machine.
-
 ```sh
-composer config repositories.semantica path "$HOME/Packages/semantica"
-composer require 'dgtlss/semantica:2.x-dev'
+composer require 'dgtlss/semantica:^2.0'
 php artisan semantica:install
 php artisan migrate
 ```
