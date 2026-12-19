@@ -1,337 +1,133 @@
-# Semantica
+# Semantica for Laravel
 
-A Laravel package that enables semantic search using vector embeddings for better relevance in content-heavy applications like blogs, e-commerce, or knowledge bases. Supports multiple AI providers including OpenAI, Google Gemini, and local Ollama models, with comprehensive security features and static analysis.
+Search Eloquent records by meaning, exact terms, or a weighted combination. Start with your existing database. Move ranking to PostgreSQL with pgvector when you need faster retrieval.
 
-## Features
+**Version 2 development branch** · PHP 8.4 or 8.5 · Laravel 12.62+ or 13.x
 
-- Generate text embeddings using multiple AI providers (OpenAI, Gemini, Ollama)
-- Automatic embedding generation for Eloquent models with `HasEmbeddings` trait
-- Semantic search with configurable similarity metrics (cosine, euclidean, dot product)
-- Configurable similarity thresholds and result caching
-- Batch processing for performance optimization
-- Artisan commands for indexing and reindexing existing data
-- Comprehensive security features and input validation
-- Static analysis with PHPStan and automated code quality tools
-- Support for both cloud and local embedding models
+[Upgrade from v1 or Synapse](docs/upgrade.md) · [Benchmarks](docs/benchmarks.md) · [Changes](CHANGELOG.md)
 
-## Installation
+## First search
 
-Install via Composer:
+For a local checkout, add a Composer path repository in your Laravel application. Adjust the path to match your machine.
 
-```bash
-composer require dgtlss/semantica
-```
-
-Publish the configuration and migration:
-
-```bash
-php artisan vendor:publish --provider="Dgtlss\Semantica\Providers\SemanticaServiceProvider" --tag="semantica-config"
-php artisan vendor:publish --provider="Dgtlss\Semantica\Providers\SemanticaServiceProvider" --tag="semantica-migrations"
-```
-
-Run the migration:
-
-```bash
+```sh
+composer config repositories.semantica path "$HOME/Packages/semantica"
+composer require 'dgtlss/semantica:2.x-dev'
+php artisan vendor:publish --tag=semantica-config
+php artisan vendor:publish --tag=semantica-migrations
 php artisan migrate
 ```
 
-## Configuration
+Set `OPENAI_API_KEY` in your application's environment or select a different provider below. Indexing sends the configured fields to that provider. Searches send the query text. Automatic indexing is disabled by default.
 
-Choose your embedding provider and set the appropriate API keys in your `.env` file:
-
-### OpenAI (Default)
-```env
-SEMANTICA_PROVIDER=openai
-OPENAI_API_KEY=your-openai-api-key-here
-SEMANTICA_EMBEDDING_MODEL=text-embedding-3-small
-```
-
-### Anthropic
-```env
-SEMANTICA_PROVIDER=anthropic
-ANTHROPIC_API_KEY=your-anthropic-api-key-here
-SEMANTICA_ANTHROPIC_MODEL=claude-3-sonnet-20240229
-```
-
-### Gemini (Google)
-```env
-SEMANTICA_PROVIDER=gemini
-GEMINI_API_KEY=your-gemini-api-key-here
-SEMANTICA_GEMINI_MODEL=text-embedding-004
-```
-
-### Ollama (Local Models)
-```env
-SEMANTICA_PROVIDER=ollama
-OLLAMA_BASE_URL=http://localhost:11434
-SEMANTICA_OLLAMA_MODEL=nomic-embed-text
-```
-
-### Additional Configuration
-```env
-SEMANTICA_AUTO_EMBED=false  # Disabled by default for security
-SEMANTICA_CACHE_ENABLED=true
-SEMANTICA_CACHE_TTL=3600
-SEMANTICA_BATCH_SIZE=100
-SEMANTICA_SIMILARITY_THRESHOLD=0.7
-```
-
-## Usage
-
-### Automatic Embedding
-
-Models using the `HasEmbeddings` trait will automatically have embeddings generated when saved **only if** `SEMANTICA_AUTO_EMBED=true` is set in your environment file. This is **disabled by default** for security reasons.
+Use an existing model with saved records. The default field is `content`. To search a title and body together, add the trait and specify the fields.
 
 ```php
-// With SEMANTICA_AUTO_EMBED=true
-$post = Post::create([
-    'title' => 'Laravel Tips',
-    'content' => 'Here are some useful Laravel tips...',
-]);
-// Embedding is automatically generated
+namespace App\Models;
 
-// With SEMANTICA_AUTO_EMBED=false (default)
-$post = Post::create([
-    'title' => 'Laravel Tips',
-    'content' => 'Here are some useful Laravel tips...',
-]);
-// No embedding generated - use manual embedding or artisan commands
-```
-
-### Manual Embedding
-
-Use the service directly:
-
-```php
-use Dgtlss\Semantica\Services\EmbeddingService;
-
-$embeddingService = app(EmbeddingService::class);
-$embeddingService->embed($post);
-```
-
-### Semantic Search
-
-Use the facade for searching:
-
-```php
-use Dgtlss\Semantica\Facades\Semantica;
-
-$results = Semantica::search('PHP framework tutorials', App\Models\Post::class, 10, 0.8);
-
-// Or get models directly
-$posts = Semantica::searchModels('PHP framework tutorials', App\Models\Post::class);
-```
-
-### Commands
-
-Index existing records:
-
-```bash
-php artisan semantica:index App\\Models\\Post
-```
-
-Reindex models:
-
-```bash
-php artisan semantica:reindex App\\Models\\Post
-php artisan semantica:reindex --all
-```
-
-## Model Trait
-
-To enable automatic embeddings for a model, use the `HasEmbeddings` trait:
-
-```php
 use Dgtlss\Semantica\Traits\HasEmbeddings;
+use Illuminate\Database\Eloquent\Model;
 
 class Post extends Model
 {
     use HasEmbeddings;
 
-    // Customize embedding fields (optional)
     public function getEmbeddingFields(): array
     {
-        return ['title', 'excerpt', 'body'];
+        return ['title', 'body'];
     }
 }
 ```
 
-## Security Considerations
+```sh
+php artisan semantica:doctor 'App\Models\Post'
+php artisan semantica:index 'App\Models\Post' --dry-run
+php artisan semantica:index 'App\Models\Post'
+```
 
-### API Keys and Authentication
-- API keys are stored securely in environment variables and never logged
-- The package validates API key presence at service initialization
-- Supports multiple providers with proper key validation
-
-### Data Privacy and Protection
-- **Auto-embedding is disabled by default** - must be explicitly enabled via `SEMANTICA_AUTO_EMBED=true`
-- Text content is sanitized before sending to external APIs (HTML tags removed, whitespace normalized)
-- Input validation prevents empty or malicious text from being processed
-- Embeddings are hidden from model JSON serialization by default
-
-### Input Validation and Sanitization
-- Search queries are trimmed and validated for emptiness
-- Model class names are validated to prevent class injection attacks
-- Configured models are verified to be valid Eloquent classes
-- Text length is limited to prevent abuse (8KB max)
-
-### Performance and Abuse Prevention
-- Embedding generation is rate-limited by external API constraints
-- Batch processing limits prevent memory exhaustion
-- Search results are capped (max 100 results)
-- Similarity thresholds are clamped between 0.0 and 1.0
-
-### Network Security
-- HTTPS is enforced for API communications
-- HTTP client includes retry logic for resilience
-- Timeouts prevent hanging requests
-
-### Configuration Security
-- Sensitive configuration values are properly typed and validated
-- Unsupported providers throw exceptions instead of falling back silently
-
-### Logging and Monitoring
-- Errors are logged without exposing sensitive information
-- API failures include status codes but not response bodies in logs
-- Performance metrics (text length, provider, model) are logged for monitoring
-
-### Best Practices
-- Regularly rotate API keys
-- Monitor API usage and costs
-- Use caching to reduce external API calls
-- Test with mock providers in development
-- Keep dependencies updated for security patches
-
-## Supported Providers
-
-- **OpenAI**: High-quality embeddings with multiple models available
-- **Anthropic**: Currently not supported for embeddings (API doesn't provide embedding endpoints) - placeholder implementation
-- **Gemini**: Google's embedding models via Generative AI API
-- **Ollama**: Run embedding models locally using Ollama
-
-## API Reference
-
-### Facade Methods
+In your controller or Tinker, use a model class or a filtered Eloquent query.
 
 ```php
+use App\Models\Post;
 use Dgtlss\Semantica\Facades\Semantica;
 
-// Search for similar content
-$results = Semantica::search('query text', App\Models\Post::class, 10, 0.8);
+$hits = Semantica::search('repair a puncture', Post::class, limit: 5);
+$posts = Semantica::searchModels('repair a puncture', Post::class);
 
-// Get models directly
-$posts = Semantica::searchModels('query text', App\Models\Post::class);
-
-// Embed a model manually
-Semantica::embed($model);
+$visible = Post::query()->where('tenant_id', $tenantId)->where('published', true);
+$matches = Semantica::hybrid('valve XR-40', $visible, keywordWeight: 0.65);
 ```
 
-### Service Methods
+`search` and `hybrid` return ranked arrays containing `model` and `similarity`. `searchModels` returns an Eloquent collection. The default limit is 10, capped at 100 for these methods. Exact search orders ties by model class and string key. Omit the second argument to search all active model types. Use explicit visibility filters in multi-tenant apps. Semantica respects Eloquent scopes but does not call authorization policies. Pass filters before ranking. Avoid projections, grouped results and pre-applied limits.
+
+Cosine search defaults to a 0.7 threshold. Change `SEMANTICA_SIMILARITY_THRESHOLD` or pass `threshold`. Hybrid search combines the fraction of unique query terms present in the configured fields with nonnegative cosine similarity. Terms are case-insensitive and preserve hyphens and underscores. Weight 1 uses keywords alone on indexed rows with no query embedding. The default weight is 0.5. The hybrid threshold applies to the final score and defaults to zero, excluding zero scores.
+
+## Providers and storage
+
+| `SEMANTICA_PROVIDER` | Credentials or endpoint | Default model | Dimensions |
+| --- | --- | --- | ---: |
+| `openai` | `OPENAI_API_KEY` | `text-embedding-3-small` | 1536 |
+| `gemini` | `GEMINI_API_KEY` | `gemini-embedding-2` | 768 |
+| `ollama` | `OLLAMA_BASE_URL`, default `http://localhost:11434` | `nomic-embed-text` | 768 |
+
+See [provider settings](config/semantica.php) for model and dimension overrides. Consult the [OpenAI](https://platform.openai.com/docs/api-reference/embeddings/create), [Gemini](https://ai.google.dev/gemini-api/docs/embeddings) and [Ollama](https://docs.ollama.com/api/embed) embedding APIs when selecting models. Ollama must have the model installed. Bind `Dgtlss\Semantica\Services\Providers\EmbeddingProviderInterface` for custom providers and assign a distinct provider name. Keep a custom provider compatible with its stored profile during migrations.
+
+Text is stripped of HTML and whitespace is normalised. Invalid UTF-8 and inputs over 8,000 characters are rejected. Split longer content before indexing. Empty fields remove a record from the index. The string `0` is valid. Provider token limits still apply. Vectors must have finite numeric values, positive norm and the expected length. Transient failures get up to three attempts. Cache keys separate provider, model, dimensions, preprocessing version and text. `SEMANTICA_CACHE_ENABLED=false` disables embedding caching.
+
+| `SEMANTICA_DRIVER` | When to use it |
+| --- | --- |
+| `json` | Default on SQLite, MySQL or PostgreSQL. Exact cosine search scans eligible data in chunks and retains the top results. |
+| `pgvector` | PostgreSQL exact ranking. The database casts stored JSON text to vectors, filters candidates and ranks matches. |
+| `hnsw` | PostgreSQL approximate nearest neighbours. Builds a partial HNSW expression index per generation. May miss matches or return fewer results, especially with selective filters. |
+
+Enable the [pgvector extension](https://github.com/pgvector/pgvector) in the database before selecting a native driver. HNSW needs index creation privileges and supports up to 2,000 dimensions here. Exact pgvector supports up to 16,000. Hybrid ranking and Scout pagination scan the complete candidate set. Keep models and package tables on the same default connection. Integer, UUID and ULID keys and Laravel morph maps are supported.
+
+## Keeping the index current
+
+- Call `Semantica::embed($post)` for a saved model. Configure `fields` by model class if you prefer to use no trait.
+- For automatic updates use `HasEmbeddings` with `SEMANTICA_AUTO_EMBED=true`. Set `SEMANTICA_QUEUE=embeddings` and configure a non-sync queue connection to move work off the request path. Run `php artisan queue:work --queue=embeddings --timeout=150` with a longer retry interval. Without a queue name work runs inline after commit.
+- Queued jobs reload the latest row by class and ID. Unchanged content skips generation. The trait handles deletes even when automatic updates are off. Restores reindex when automatic updates are enabled. Bulk SQL changes bypass model events.
+- Run `semantica:index` to reconcile changes and missing rows. The command uses the model's global scopes. Run it in a context that sees the full intended corpus for that type. It treats invisible rows as removed. `--chunk=250` adjusts database batching. API calls are per changed record.
+- Use a shared cache with atomic locks for workers and rebuilds. A rebuild takes a per-type lock with a 24-hour lease. After a hard process kill, check that the worker is gone before waiting for the lease to expire or releasing its specific lock. Schedule builds that fit within the lease.
+
+### Rebuild and recovery
+
+Use `semantica:reindex` after changing the driver, model, provider, dimensions or source fields. Leave the original credentials available. Existing generations continue to use their original built-in provider profiles. A rebuild needs additional space for a second copy and may incur provider charges.
+
+```sh
+php artisan semantica:reindex 'App\Models\Post' --chunk=100
+php artisan semantica:doctor 'App\Models\Post'
+```
+
+Rows and checkpoints commit together. Semantica replays edits captured by index writes and switches generations after the build succeeds. Pause untracked writes or reconcile them afterward. `--all` processes registered types independently. Use one recovery option at a time.
+
+| Flag | Effect |
+| --- | --- |
+| `--resume` | Continue a failed build at its last committed batch. |
+| `--abort` | Discard the unfinished generation. |
+| `--rollback` | Swap the active and previous snapshots. Reconcile newer edits with `semantica:index`. |
+| `--cleanup` | Permanently remove the previous snapshot after verification, before another rebuild. |
+
+## Optional integrations
+
+**Scout** — Install `composer require 'laravel/scout:^11.11'`, set `SCOUT_DRIVER=semantica` and add `Laravel\Scout\Searchable`. Use Scout as the single automatic writer and keep `SEMANTICA_AUTO_EMBED=false`. Set Scout's `after_commit` option when using transactions. Configure Semantica fields as above. Scout supports semantic and hybrid queries, filters, keys, pagination and flushing the active index. Use relevance ordering and the default index. Trashed rows are excluded.
 
 ```php
-use Dgtlss\Semantica\Services\EmbeddingService;
-use Dgtlss\Semantica\Services\SearchService;
-
-$embeddingService = app(EmbeddingService::class);
-$searchService = app(SearchService::class);
-
-// Generate embedding for text
-$embedding = $embeddingService->generateEmbedding('text');
-
-// Embed a model
-$embeddingService->embed($model);
-
-// Search
-$results = $searchService->search('query', App\Models\Post::class);
-$models = $searchService->searchModels('query', App\Models\Post::class);
+Post::search('valve XR-40')->where('published', true)->hybrid(3, 1)->paginate(15);
 ```
 
-## Extending Providers
-
-To add support for additional embedding providers, implement the `EmbeddingProviderInterface`:
+**Usage** — Enable `SEMANTICA_USAGE=true` to store successful built-in provider calls, including queries. `php artisan semantica:usage --since=2026-01-01` groups them by provider, model and currency. Cache hits incur no request. Reports leave unavailable token counts and prices blank. Supply your own `pricing` entries in the published config. For example, a hypothetical rate of one GBP per million tokens is written as follows.
 
 ```php
-<?php
-
-namespace Dgtlss\Semantica\Services\Providers;
-
-use Dgtlss\Semantica\Services\Providers\EmbeddingProviderInterface;
-
-class CustomProvider implements EmbeddingProviderInterface
-{
-    public function __construct(array $config) { /* ... */ }
-
-    public function generateEmbedding(string $text): array { /* ... */ }
-
-    public function getModel(): string { /* ... */ }
-
-    public function getDimensions(): int { /* ... */ }
-}
+'pricing' => [
+    'openai:text-embedding-3-small' => ['per_million' => 1.00, 'currency' => 'GBP'],
+],
 ```
 
-Then update the service provider to register your provider.
+These estimates exclude text generation and are only as accurate as supplied rates and provider usage. Store and rotate usage history according to your retention policy.
 
-## Development and Quality Assurance
+**Synapse** — See the [migration map](docs/upgrade.md#synapse) for source fields, similarity scopes, explicit augmentation and factory helpers.
 
-### Static Analysis
+## Development
 
-This package uses PHPStan for static analysis to ensure code quality:
-
-```bash
-vendor/bin/phpstan analyse
-```
-
-### Code Quality Tools
-
-- **PHPStan**: Static analysis with strict level 8 configuration
-- **Rector**: Automated code refactoring (run with `vendor/bin/rector process`)
-- **Larastan**: Laravel-specific PHPStan extensions
-- **Pest**: Modern PHP testing framework
-
-### Testing
-
-Run tests with Pest:
-
-```bash
-vendor/bin/pest
-```
-
-## Troubleshooting
-
-### Common Issues
-
-1. **API Key Not Found**: Ensure your API key is set in `.env` file with the correct name for your provider.
-
-2. **Embedding Generation Fails**: Check your API key validity and network connectivity. For Ollama, ensure the service is running.
-
-3. **Model Not Found During Search**: Ensure models using `HasEmbeddings` trait have been properly indexed using the artisan commands.
-
-4. **Low Similarity Scores**: Adjust the similarity threshold or check if your content is being embedded correctly.
-
-### Debug Commands
-
-Index specific models:
-```bash
-php artisan semantica:index App\\Models\\Post
-```
-
-Reindex all models:
-```bash
-php artisan semantica:reindex --all
-```
-
-Check embeddings table:
-```bash
-php artisan tinker
->>> Dgtlss\Semantica\Models\Embedding::count()
-```
-
-## Requirements
-
-- PHP 8.1+
-- Laravel 10.0+ or 11.0+
-- API key for chosen provider (OpenAI or Gemini) or Ollama installation for local models
-
-## License
-
-MIT License
+Run `composer install`, `composer test`, `composer analyse` and `vendor/bin/pint --test`. Tests fake provider traffic. The [CI workflow](.github/workflows/tests.yml) uses disposable databases. See [benchmarks](docs/benchmarks.md) for reproduction commands.
