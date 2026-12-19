@@ -4,127 +4,110 @@ namespace Dgtlss\Semantica\Services;
 
 use Dgtlss\Semantica\Models\Embedding;
 use Dgtlss\Semantica\Services\Providers\EmbeddingProviderInterface;
+use Dgtlss\Semantica\Services\Providers\GeminiEmbeddingProvider;
+use Dgtlss\Semantica\Services\Providers\OllamaEmbeddingProvider;
+use Dgtlss\Semantica\Services\Providers\OpenAIEmbeddingProvider;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
+use RuntimeException;
 
 class EmbeddingService
 {
-    /** @var array<string, mixed> $config */
-    protected array $config;
-    protected EmbeddingProviderInterface $provider;
+    /** @param array<string,mixed> $config */
+    public function __construct(private EmbeddingProviderInterface $provider, private array $config) {}
 
-    /** @param array<string, mixed> $config */
-    public function __construct(EmbeddingProviderInterface $embeddingProvider, array $config)
+    /** @param array<string,mixed> $config */
+    public static function provider(array $config): EmbeddingProviderInterface
     {
-        $this->provider = $embeddingProvider;
-        $this->config = $config;
+        $name = $config['provider'];
+
+        return match ($name) {
+            'openai' => new OpenAIEmbeddingProvider($config[$name]),
+            'gemini' => new GeminiEmbeddingProvider($config[$name]),
+            'ollama' => new OllamaEmbeddingProvider($config[$name]),
+            default => throw new InvalidArgumentException('Unsupported provider. Choose openai, gemini, ollama or bind EmbeddingProviderInterface.'),
+        };
     }
 
-    /**
-     * Generate embedding for text.
-     * @return array<float>
-     */
+    /** @return array<string,mixed> */
+    public function profile(): array
+    {
+        $dimensions = $this->provider->getDimensions();
+        if ($dimensions < 1) {
+            throw new InvalidArgumentException('Dimensions must be positive.');
+        }
+
+        return ['provider' => $this->config['provider'], 'model' => $this->provider->getModel(), 'dimensions' => $dimensions, 'version' => 2];
+    }
+
+    /** @param array<string,mixed> $profile */
+    public function forProfile(array $profile): self
+    {
+        if ($profile == $this->profile()) {
+            return $this;
+        }
+        $config = $this->config;
+        $name = $profile['provider'];
+        if (! isset($config[$name]) || $profile['version'] !== 2) {
+            throw new RuntimeException('Active profile unavailable. Restore settings or reindex.');
+        }
+        $config['provider'] = $name;
+        $config[$name]['model'] = $profile['model'];
+        $config[$name]['dimensions'] = $profile['dimensions'];
+
+        return new self(self::provider($config), $config);
+    }
+
+    public static function normalize(string $text): string
+    {
+        if (! mb_check_encoding($text, 'UTF-8')) {
+            throw new InvalidArgumentException('Expected UTF-8.');
+        }
+        $text = trim((string) preg_replace('/\s+/u', ' ', strip_tags($text)));
+        if (mb_strlen($text) > 8000) {
+            throw new InvalidArgumentException('Embedding input exceeds 8000 characters.');
+        }
+
+        return $text;
+    }
+
+    /** @return array<float> */
     public function generateEmbedding(string $text): array
     {
-        // Sanitize input text to prevent injection or malicious content
-        $text = $this->sanitizeText($text);
-
-        if (in_array(trim($text), ['', '0'], true)) {
-            throw new \InvalidArgumentException('Text cannot be empty for embedding generation.');
+        $text = self::normalize($text);
+        if ($text === '') {
+            throw new InvalidArgumentException('Embedding text is empty.');
+        }
+        $cache = $this->config['cache'];
+        $key = $cache['prefix'].hash('sha256', json_encode($this->profile(), JSON_THROW_ON_ERROR).$text);
+        $vector = $cache['enabled'] ? Cache::get($key) : null;
+        $new = $vector === null;
+        $vector ??= $this->provider->generateEmbedding($text);
+        Embedding::norm($vector, $this->provider->getDimensions());
+        if ($new && $cache['enabled']) {
+            Cache::put($key, $vector, $cache['ttl']);
         }
 
-        $cacheKey = $this->config['cache']['prefix'] . 'embedding:' . hash('sha256', $text);
-        if ($this->config['cache']['enabled'] && Cache::has($cacheKey)) {
-            return Cache::get($cacheKey);
-        }
-
-        try {
-            $embedding = $this->provider->generateEmbedding($text);
-
-            if ($this->config['cache']['enabled']) {
-                Cache::put($cacheKey, $embedding, $this->config['cache']['ttl']);
-            }
-
-            return $embedding;
-        } catch (\Exception $e) {
-            Log::error('Embedding generation failed: ' . $e->getMessage(), [
-                'text_length' => strlen($text),
-                'provider' => $this->config['provider'],
-                'model' => $this->provider->getModel(),
-            ]);
-            throw $e;
-        }
+        return $vector;
     }
 
-    /**
-     * Embed a model instance.
-     */
-    public function embed(Model $model): void
-    {
-        $text = $this->getModelText($model);
-        if ($text === '' || $text === '0') {
-            return;
-        }
-
-        $embedding = $this->generateEmbedding($text);
-
-        Embedding::updateOrCreate(
-            [
-                'embeddable_type' => get_class($model),
-                'embeddable_id' => $model->getKey(),
-            ],
-            [
-                'embedding' => $embedding,
-                'metadata' => [
-                    'provider' => $this->config['provider'],
-                    'model' => $this->provider->getModel(),
-                    'timestamp' => now()->toISOString(),
-                ],
-            ]
-        );
-    }
-
-    /**
-     * Sanitize text for embedding generation.
-     */
-    protected function sanitizeText(string $text): string
-    {
-        // Remove potentially harmful content while preserving semantic meaning
-        $text = strip_tags($text); // Remove HTML tags
-        $text = (string) preg_replace('/\s+/', ' ', $text); // Normalize whitespace
-        $text = trim($text);
-
-        // Limit text length to prevent abuse (OpenAI has limits, but add safety)
-        return substr($text, 0, 8000);
-    }
-
-    /**
-     * Get text content from model.
-     */
-    protected function getModelText(Model $model): string
+    public static function text(Model $model): string
     {
         if (method_exists($model, 'getEmbeddingText')) {
-            $text = $model->getEmbeddingText();
-            return (string) $text;
+            return self::normalize($model->getEmbeddingText());
         }
+        $fields = config('semantica.fields', [])[$model::class] ?? ['content'];
 
-        $fields = config('semantica.fields.' . get_class($model), ['content']);
-        $text = '';
-
-        foreach ($fields as $field) {
-            if (isset($model->$field) && is_string($model->$field)) {
-                $text .= $model->$field . ' ';
-            }
-        }
-
-        return trim($text);
+        return self::normalize(implode(' ', array_map(fn ($field) => $model->getAttribute($field), $fields)));
     }
 
-    /**
-     * Batch embed multiple models.
-     * @param iterable<Model> $models
-     */
+    public function embed(Model $model): void
+    {
+        (new IndexManager($this))->sync($model);
+    }
+
+    /** @param iterable<Model> $models */
     public function batchEmbed(iterable $models): void
     {
         foreach ($models as $model) {

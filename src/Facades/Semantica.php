@@ -2,16 +2,13 @@
 
 namespace Dgtlss\Semantica\Facades;
 
-use Illuminate\Support\Facades\Facade;
 use Dgtlss\Semantica\Services\SearchService;
+use Illuminate\Support\Facades\Facade;
 
-/**
- * @method static array<array<string, mixed>> search(string $query, string $model = null, int $limit = 10, float $threshold = null)
- * @method static void embed(mixed $model)
- */
+/** @mixin SearchService */
 class Semantica extends Facade
 {
-    protected static function getFacadeAccessor()
+    protected static function getFacadeAccessor(): string
     {
         return SearchService::class;
     }

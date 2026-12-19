@@ -3,56 +3,49 @@
 namespace Dgtlss\Semantica\Traits;
 
 use Dgtlss\Semantica\Models\Embedding;
-use Dgtlss\Semantica\Services\EmbeddingService;
+use Dgtlss\Semantica\Services\IndexManager;
+use Dgtlss\Semantica\SyncEmbedding;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
+use Illuminate\Support\Facades\Bus;
 
-// @phpstan-ignore trait.unused
+/** @mixin Model */
 trait HasEmbeddings
 {
     public static function bootHasEmbeddings(): void
     {
-        static::saved(function (\Illuminate\Database\Eloquent\Model $model): void {
-            if (config('semantica.auto_embed', true)) {
-                app(EmbeddingService::class)->embed($model);
+        $dispatch = static function (Model $model, bool $deleted = false): void {
+            if (! $deleted && ! config('semantica.auto_embed')) {
+                return;
             }
-        });
-
-        static::deleted(function ($model): void {
-            Embedding::where('embeddable_type', get_class($model))
-                ->where('embeddable_id', $model->getKey())
-                ->delete();
-        });
+            $job = new SyncEmbedding($model::class, $model->getKey());
+            $model->getConnection()->afterCommit(static function () use ($job) {
+                $queue = config('semantica.queue');
+                if ($queue) {
+                    Bus::dispatch($job->onQueue($queue));
+                } else {
+                    Bus::dispatchSync($job);
+                }
+            });
+        };
+        static::saved($dispatch);
+        static::deleted(static fn (Model $model) => $dispatch($model, true));
     }
 
-    /**
-     * Get the embedding for this model.
-     */
-    public function embedding()
+    /** @return MorphOne<Embedding,$this> */
+    public function embedding(): MorphOne
     {
-        return $this->morphOne(Embedding::class, 'embeddable');
+        return $this->morphOne(Embedding::class, 'embeddable')->where('generation', IndexManager::active($this->getMorphClass())?->id);
     }
 
-    /**
-     * Get the fields to use for embedding.
-     */
+    /** @return list<string> */
     public function getEmbeddingFields(): array
     {
-        return config('semantica.fields.' . get_class($this), ['content']);
+        return config('semantica.fields', [])[static::class] ?? ['content'];
     }
 
-    /**
-     * Get the text content for embedding.
-     */
     public function getEmbeddingText(): string
     {
-        $fields = $this->getEmbeddingFields();
-        $text = '';
-
-        foreach ($fields as $field) {
-            if (isset($this->$field)) {
-                $text .= $this->$field . ' ';
-            }
-        }
-
-        return trim($text);
+        return trim(implode(' ', array_map(fn ($field) => $this->getAttribute($field), $this->getEmbeddingFields())));
     }
 }

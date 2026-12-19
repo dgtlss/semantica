@@ -1,7 +1,8 @@
 <?php
 
-use Dgtlss\Semantica\Services\EmbeddingService;
 use Dgtlss\Semantica\Models\Embedding;
+use Dgtlss\Semantica\Services\EmbeddingService;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 
@@ -11,9 +12,9 @@ it('generates embeddings', function (): void {
     Http::fake([
         'api.openai.com/v1/embeddings' => Http::response([
             'data' => [
-                ['embedding' => array_fill(0, 1536, 0.1)]
-            ]
-        ], 200)
+                ['embedding' => array_fill(0, 1536, 0.1)],
+            ],
+        ], 200),
     ]);
 
     $embeddingService = app(EmbeddingService::class);
@@ -29,14 +30,17 @@ it('embeds a model', function (): void {
     Http::fake([
         'api.openai.com/v1/embeddings' => Http::response([
             'data' => [
-                ['embedding' => array_fill(0, 1536, 0.1)]
-            ]
-        ], 200)
+                ['embedding' => array_fill(0, 1536, 0.1)],
+            ],
+        ], 200),
     ]);
 
-    $model = new class extends \Illuminate\Database\Eloquent\Model {
+    $model = new class extends Model
+    {
         protected $table = 'test_models';
+
         protected $fillable = ['content'];
+
         public $timestamps = false;
     };
 

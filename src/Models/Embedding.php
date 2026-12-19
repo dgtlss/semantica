@@ -4,115 +4,60 @@ namespace Dgtlss\Semantica\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use InvalidArgumentException;
 
-/**
- * @property array<float> $embedding
- * @property array<string, mixed> $metadata
+/** @property array<float> $embedding
+ * @property string $embeddable_id
  * @property string $embeddable_type
- * @property int $embeddable_id
- */
+ * @property float $score
+ * @property string $fingerprint */
 class Embedding extends Model
 {
-    protected $fillable = [
-        'embeddable_type',
-        'embeddable_id',
-        'embedding',
-        'metadata',
-    ];
+    protected $table = 'semantica_embeddings';
 
-    protected $casts = [
-        'embedding' => 'array',
-        'metadata' => 'array',
-    ];
+    protected $guarded = [];
 
-    protected $hidden = [
-        'embedding', // Hide embeddings from JSON responses for security
-    ];
+    protected $casts = ['embedding' => 'array'];
 
-    // @phpstan-ignore missingType.generics
+    protected $hidden = ['embedding', 'fingerprint'];
+
+    /** @return MorphTo<Model,$this> */
     public function embeddable(): MorphTo
     {
         return $this->morphTo();
     }
 
-    /**
-     * Find similar embeddings using cosine similarity.
-     *
-     * @param array<float> $queryEmbedding
-     * @return array<array<string, mixed>>
-     */
-    public static function findSimilar(array $queryEmbedding, ?string $type = null, ?float $threshold = null, int $limit = 10): array
+    /** @param array<mixed> $vector */
+    public static function norm(array $vector, int $size): float
     {
-        $threshold = $threshold ?? 0.7;
-
-        // Validate inputs
-        if ($queryEmbedding === []) {
-            return [];
+        if (count($vector) !== $size || ! array_is_list($vector)) {
+            throw new InvalidArgumentException('Unexpected embedding dimensions.');
         }
-
-        $embeddings = self::query()
-            ->when($type, fn($q) => $q->where('embeddable_type', $type))
-            ->get();
-
-        // Limit the number of embeddings to process for performance and security
-        if ($embeddings->count() > 10000) {
-            // If too many, consider adding database indexes or vector database
-            // For now, limit to prevent memory exhaustion attacks
-            $embeddings = $embeddings->take(10000);
-        }
-
-        /** @var array<array<string, mixed>> $similarities */
-        $similarities = [];
-        foreach ($embeddings as $embedding) {
-            $embeddingData = $embedding->getAttribute('embedding');
-            if (!is_array($embeddingData) || $embeddingData === []) {
-                continue; // Skip invalid embeddings
+        $sum = 0.0;
+        foreach ($vector as $v) {
+            if (! is_int($v) && ! is_float($v)) {
+                throw new InvalidArgumentException('Non-numeric embedding.');
             }
-
-            $similarity = self::cosineSimilarity($queryEmbedding, $embeddingData);
-            if ($similarity >= $threshold) {
-                $attributes = $embedding->getAttributes();
-                $similarities[] = [
-                    'embedding_id' => $embedding->id,
-                    'embeddable_type' => $attributes['embeddable_type'] ?? '',
-                    'embeddable_id' => $attributes['embeddable_id'] ?? 0,
-                    'similarity' => $similarity,
-                ];
-            }
+            $sum += $v * $v;
+        }
+        if (! is_finite($sum) || $sum <= 0) {
+            throw new InvalidArgumentException('Invalid embedding norm.');
         }
 
-        // Sort by similarity descending
-        usort($similarities, fn(array $a, array $b): int => $b['similarity'] <=> $a['similarity']);
-
-        return array_slice($similarities, 0, $limit);
+        return sqrt($sum);
     }
 
-    /**
-     * Calculate cosine similarity between two vectors.
-     *
-     * @param array<float> $a
-     * @param array<float> $b
-     */
+    /** @param array<float> $a
+     * @param array<float> $b */
     public static function cosineSimilarity(array $a, array $b): float
     {
-        $dotProduct = 0;
-        $normA = 0;
-        $normB = 0;
-
-        foreach ($a as $i => $valA) {
-            $valB = $b[$i] ?? 0;
-            $dotProduct += $valA * $valB;
-            $normA += $valA * $valA;
-            $normB += $valB * $valB;
+        $size = count($a);
+        $den = self::norm($a, $size) * self::norm($b, $size);
+        $dot = 0.0;
+        foreach ($a as $i => $v) {
+            $dot += $v * $b[$i];
         }
 
-        $normA = sqrt($normA);
-        $normB = sqrt($normB);
-
-        if ($normA == 0 || $normB == 0) {
-            return 0;
-        }
-
-        return $dotProduct / ($normA * $normB);
+        return max(-1, min(1, $dot / $den));
     }
 }

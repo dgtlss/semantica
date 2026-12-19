@@ -1,115 +1,33 @@
 <?php
 
 return [
-    /*
-    |--------------------------------------------------------------------------
-    | Embedding Provider
-    |--------------------------------------------------------------------------
-    |
-    | The default provider for generating embeddings. Currently supports:
-    | - openai
-    | - anthropic
-    | - gemini
-    | - ollama
-    | - pinecone (future)
-    | - cohere (future)
-    |
-    */
     'provider' => env('SEMANTICA_PROVIDER', 'openai'),
-
-    /*
-    |--------------------------------------------------------------------------
-    | OpenAI Configuration
-    |--------------------------------------------------------------------------
-    */
     'openai' => [
         'api_key' => env('OPENAI_API_KEY'),
         'model' => env('SEMANTICA_EMBEDDING_MODEL', 'text-embedding-3-small'),
-        'dimensions' => 1536, // for text-embedding-3-small
+        'dimensions' => (int) env('SEMANTICA_OPENAI_DIMENSIONS', 1536),
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Anthropic Configuration
-    |--------------------------------------------------------------------------
-    */
-    'anthropic' => [
-        'api_key' => env('ANTHROPIC_API_KEY'),
-        'model' => env('SEMANTICA_ANTHROPIC_MODEL', 'claude-3-sonnet-20240229'),
-        'dimensions' => 1536, // placeholder - not currently supported
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Gemini Configuration
-    |--------------------------------------------------------------------------
-    */
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
-        'model' => env('SEMANTICA_GEMINI_MODEL', 'text-embedding-004'),
-        'dimensions' => 768, // for text-embedding-004
+        'model' => env('SEMANTICA_GEMINI_MODEL', 'gemini-embedding-2'),
+        'dimensions' => (int) env('SEMANTICA_GEMINI_DIMENSIONS', 768),
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Ollama Configuration
-    |--------------------------------------------------------------------------
-    */
     'ollama' => [
         'base_url' => env('OLLAMA_BASE_URL', 'http://localhost:11434'),
         'model' => env('SEMANTICA_OLLAMA_MODEL', 'nomic-embed-text'),
-        'dimensions' => 768, // for nomic-embed-text
+        'dimensions' => (int) env('SEMANTICA_OLLAMA_DIMENSIONS', 768),
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Similarity Configuration
-    |--------------------------------------------------------------------------
-    */
+    'driver' => env('SEMANTICA_DRIVER', 'json'), // json, pgvector or hnsw
     'similarity' => [
-        'metric' => 'cosine', // cosine, euclidean, dot_product
-        'threshold' => 0.7, // minimum similarity score
+        'metric' => 'cosine', 'threshold' => (float) env('SEMANTICA_SIMILARITY_THRESHOLD', 0.7),
     ],
-
-     /*
-     |--------------------------------------------------------------------------
-     | Auto Embedding
-     |--------------------------------------------------------------------------
-     |
-     | Automatically generate embeddings when models are saved/updated.
-     | Models using the HasEmbeddings trait will automatically have embeddings generated.
-     |
-     */
-      'auto_embed' => env('SEMANTICA_AUTO_EMBED', false), // Disabled by default for security
-
-    /*
-    |--------------------------------------------------------------------------
-    | Embedding Fields
-    |--------------------------------------------------------------------------
-    |
-    | Fields to concatenate for embedding generation.
-    | Defaults to 'content' if not specified per model.
-    |
-    */
-    'fields' => [
-        // 'App\Models\Post' => ['title', 'body'],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Caching
-    |--------------------------------------------------------------------------
-    */
+    'fields' => [], // Post::class => ['title','content']
+    'auto_embed' => env('SEMANTICA_AUTO_EMBED', false),
+    'queue' => env('SEMANTICA_QUEUE'), // null for synchronous processing
     'cache' => [
-        'enabled' => env('SEMANTICA_CACHE_ENABLED', true),
-        'ttl' => env('SEMANTICA_CACHE_TTL', 3600), // seconds
-        'prefix' => 'semantica:',
+        'enabled' => env('SEMANTICA_CACHE_ENABLED', true), 'ttl' => 3600, 'prefix' => 'semantica:',
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Batch Processing
-    |--------------------------------------------------------------------------
-    */
-    'batch_size' => env('SEMANTICA_BATCH_SIZE', 100),
+    'batch_size' => (int) env('SEMANTICA_BATCH_SIZE', 100),
+    'usage' => env('SEMANTICA_USAGE', false),
+    'pricing' => [], // 'openai:text-embedding-3-small' => ['per_million'=>0.02, 'currency'=>'USD']
 ];

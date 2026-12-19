@@ -2,54 +2,39 @@
 
 namespace Dgtlss\Semantica\Console;
 
-use Dgtlss\Semantica\Models\Embedding;
-use Dgtlss\Semantica\Services\EmbeddingService;
-use Illuminate\Console\Command;
+use Dgtlss\Semantica\Services\IndexManager;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
-class ReindexCommand extends Command
+class ReindexCommand extends IndexCommand
 {
-    protected $signature = 'semantica:reindex {model? : The model class to reindex} {--all : Reindex all models}';
+    protected $signature = 'semantica:reindex {model?} {--all} {--chunk=} {--resume} {--abort} {--rollback} {--cleanup}';
 
-    protected $description = 'Reindex embeddings for models';
+    protected $description = 'Build and activate a replacement index, or manage existing generations';
 
-    public function handle(): int
+    public function handle(IndexManager $manager): int
     {
-        if ($this->option('all')) {
-            $this->reindexAll();
-        } else {
-            $modelClass = $this->argument('model');
-            if (!is_string($modelClass) || $modelClass === '') {
-                $this->error('Please specify a model class or use --all option.');
-                return 1;
+        $model = $this->argument('model');
+        $actions = array_values(array_filter(['resume', 'abort', 'rollback', 'cleanup'], fn ($flag) => (bool) $this->option($flag)));
+        if ((bool) $model === (bool) $this->option('all') || count($actions) > 1) {
+            $this->error('Specify one model or --all and at most one action.');
+
+            return 1;
+        }
+        $types = $model ? [$model] : DB::table('semantica_indexes')->pluck('type')->all();
+        $status = 0;
+        foreach ($types as $name) {
+            try {
+                $action = $actions[0] ?? 'build';
+                $count = $manager->rebuild(self::model($name), $this->chunkSize(), $action);
+                $this->info("$name $action complete ($count records processed)");
+            } catch (Throwable $e) {
+
+                $this->error($name.' '.$e->getMessage());
+                $status = 1;
             }
-            $this->reindexModel($modelClass);
         }
 
-        return 0;
-    }
-
-    protected function reindexAll(): void
-    {
-        $types = Embedding::distinct('embeddable_type')->pluck('embeddable_type');
-
-        foreach ($types as $type) {
-            $this->reindexModel($type);
-        }
-    }
-
-    protected function reindexModel(string $modelClass): void
-    {
-        if (!class_exists($modelClass)) {
-            $this->error("Model class {$modelClass} does not exist.");
-            return;
-        }
-
-        $this->info("Reindexing {$modelClass}...");
-
-        // Delete existing embeddings
-        Embedding::where('embeddable_type', $modelClass)->delete();
-
-        // Re-run index command
-        $this->call('semantica:index', ['model' => $modelClass]);
+        return $status;
     }
 }

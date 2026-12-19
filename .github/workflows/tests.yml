@@ -1,0 +1,53 @@
+name: Package tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  framework:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+        testbench: ['10', '11']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, pdo_sqlite
+          coverage: none
+      - run: composer validate --strict
+      - run: composer update --with "orchestra/testbench:^${{ matrix.testbench }}" -n --prefer-dist
+      - run: composer test
+      - run: composer analyse
+  locked:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: semantica
+          POSTGRES_PASSWORD: testing
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: semantica
+          MYSQL_ROOT_PASSWORD: testing
+        ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -h localhost" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, pdo_pgsql, pdo_mysql, pdo_sqlite
+          coverage: none
+      - run: composer install -n --prefer-dist
+      - run: vendor/bin/pint --test
+      - run: composer test
+      - run: PGPASSWORD=testing psql -h 127.0.0.1 -U postgres semantica -c 'CREATE EXTENSION vector'
+      - run: SEMANTICA_TEST_DB=pgsql SEMANTICA_TEST_PORT=5432 SEMANTICA_TEST_PASSWORD=testing composer test
+      - run: SEMANTICA_TEST_DB=mysql SEMANTICA_TEST_PORT=3306 SEMANTICA_TEST_PASSWORD=testing composer test
